@@ -1651,12 +1651,40 @@ class BlockRenderer {
   }
 
   // ================= 字数统计 =================
+  // 多语言统计：中日韩按字符数，拉丁/其他文字按单词数
+  // 汉字（含扩展A/兼容区）、日文假名、韩文、拉丁字母（含 é/ü 等重音）、其他文字（西里尔/希腊/阿拉伯/泰文等）
   _textStats(text, acc) {
     const s = String(text || '');
     acc.chars += s.length;
     acc.charsNoSpace += s.replace(/\s/g, '').length;
-    acc.chinese += (s.match(/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
-    acc.englishWords += (s.match(/[A-Za-z]+(?:['’\-][A-Za-z]+)*/g) || []).length;
+    const CN = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u3007]/;
+    const KANA = /[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9D]/;
+    const HANGUL = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7AF]/;
+    const LATIN = /[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/;
+    for (const run of (s.match(/\p{L}+/gu) || [])) {
+      const chars = [...run];
+      if (chars.every(ch => CN.test(ch))) { acc.chinese += chars.length; continue; }
+      if (chars.every(ch => KANA.test(ch))) { acc.kana += chars.length; continue; }
+      if (chars.every(ch => HANGUL.test(ch))) { acc.hangul += chars.length; continue; }
+      if (chars.every(ch => LATIN.test(ch))) { acc.latinWords += 1; continue; }
+      // 混合文字串（如 "第II章"、中英混写）：拉丁/其他文字按单词、中日韩按字符
+      let inLatinWord = false;
+      let inOtherWord = false;
+      for (const ch of chars) {
+        if (LATIN.test(ch)) {
+          if (inOtherWord) { acc.otherWords += 1; inOtherWord = false; }
+          inLatinWord = true;
+          continue;
+        }
+        if (inLatinWord) { acc.latinWords += 1; inLatinWord = false; }
+        if (CN.test(ch)) { if (inOtherWord) { acc.otherWords += 1; inOtherWord = false; } acc.chinese += 1; }
+        else if (KANA.test(ch)) { if (inOtherWord) { acc.otherWords += 1; inOtherWord = false; } acc.kana += 1; }
+        else if (HANGUL.test(ch)) { if (inOtherWord) { acc.otherWords += 1; inOtherWord = false; } acc.hangul += 1; }
+        else inOtherWord = true;
+      }
+      if (inLatinWord) acc.latinWords += 1;
+      if (inOtherWord) acc.otherWords += 1;
+    }
     acc.numbers += (s.match(/\d+(?:[.,]\d+)*/g) || []).length;
     acc.punctuation += (s.match(/[\p{P}\p{S}]/gu) || []).length;
     return acc;
@@ -1667,7 +1695,8 @@ class BlockRenderer {
     let ast = [];
     try { ast = this.parser.parse(content) || []; } catch { ast = []; }
     const acc = {
-      chars: 0, charsNoSpace: 0, chinese: 0, englishWords: 0, numbers: 0, punctuation: 0,
+      chars: 0, charsNoSpace: 0, chinese: 0, kana: 0, hangul: 0, otherWords: 0,
+      latinWords: 0, numbers: 0, punctuation: 0,
       blocks: { say: 0, pause: 0, repeat: 0, section: 0, fx: 0, divider: 0 }, blocksTotal: 0
     };
     const walk = (nodes, factor) => {
@@ -1688,7 +1717,8 @@ class BlockRenderer {
       }
     };
     walk(ast, 1);
-    acc.wordCount = acc.chinese + acc.englishWords + acc.numbers;
+    // 字数 = 中日韩字符 + 拉丁/其他语言单词 + 数字串（与 WPS/Word 的统计口径一致）
+    acc.wordCount = acc.chinese + acc.kana + acc.hangul + acc.latinWords + acc.otherWords + acc.numbers;
     acc.roles = (window.app?.tabManager?.getActiveTab()?.roles || []).length;
     return acc;
   }
