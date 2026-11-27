@@ -24,7 +24,7 @@ const { execFile, spawn } = require('child_process');
 const ffmpegStatic = require('ffmpeg-static');
 const AdmZip = require('adm-zip');
 const { ensureDir } = require('./utils');
-const { openSettingsWindow, openFindWindow, getMainWindow } = require('./window-manager');
+const { openSettingsWindow, openFindWindow, getMainWindow, getFindWindow } = require('./window-manager');
 const { scanBuiltInSounds } = require('./sound-handler');
 const fileLocker = require('./file-locker');
 const crypto = require('crypto');
@@ -760,6 +760,11 @@ function registerIpcHandlers() {
   ipcMain.on('find-command-result', (event, id, result) => {
     const resolve = pendingFindCommands.get(Number(id));
     if (resolve) resolve(result || { ok: true });
+  });
+  // 主窗口内容变了：把新的匹配数推给查找窗口（实时更新）
+  ipcMain.on('find-state', (event, data) => {
+    const win = getFindWindow();
+    if (win) win.webContents.send('find-state', data || {});
   });
 
   ipcMain.handle('release-file-lock', async (event, filePath) => {

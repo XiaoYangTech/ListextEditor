@@ -298,6 +298,7 @@ class ListextEditor {
       this.fileManager.markUnsaved();
       this.uiManager.refreshSectionJump();
       this.uiManager.updateWordCount();
+      this.uiManager.refreshFindState();
     };
     this.renderer.onChange(this._baseBlockChangeHandler);
   }
@@ -742,6 +743,7 @@ class ListextEditor {
       this.codeEditor.refreshView();
     }
     this.uiManager?.updateWordCount?.();
+    this.uiManager?.refreshFindState?.();
   }
 
   showUnsavedDialog(title) { return this.uiManager.showUnsavedDialog(title); }

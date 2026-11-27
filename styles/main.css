@@ -1922,6 +1922,22 @@ body.toolbar-left .toolbar {
 /* ===== 查找替换：主窗口里的命中高亮 ===== */
 .block.find-hit { outline: 2px dashed #FFB300; outline-offset: 2px; }
 .block.find-current { outline: 2px solid #FF6D00; box-shadow: 0 0 0 4px rgba(255, 109, 0, .22); }
+/* 朗读块文本内高亮：透明文字叠层放在 textarea 下面 */
+.block-content.has-find-layer { position: relative; }
+.block-content.has-find-layer > textarea { position: relative; z-index: 1; background: transparent; }
+.say-find-layer {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  color: transparent;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  background: transparent;
+}
+.find-mark { background: #FFE082; color: transparent; border-radius: 2px; }
+.find-mark-current { background: #FFC107; box-shadow: 0 0 0 1px #FF8F00 inset; }
 
 /* 拖拽时占位符已出现在容器里，隐藏「拖入积木…」空提示，避免文字压在占位符/被拖积木上 */
 .repeat-drop-zone:has(> .sortable-placeholder) > .empty-state { display: none; }

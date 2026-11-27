@@ -1519,22 +1519,135 @@ class BlockRenderer {
     if (display) display.textContent = `📌 ${value}`;
   }
 
-  // 查找高亮：所有命中的积木加淡色描边，当前位置再加粗描边并滚动到可视区
-  // （独立查找窗口开着时一直保留，方便边看边改）
+  // ================= 查找高亮：积木描边 + 文本内高亮 =================
+  // 朗读块是 textarea（没法给文字上色），所以用同尺寸的透明文字叠层放在它下面，
+  // 在叠层里用 <mark> 画出命中背景；分节块直接把标题重绘成带 <mark> 的 HTML。
+  _findEsc(text) {
+    return this.escapeHtml(text);
+  }
+
+  _findMarkHtml(text, matches, current) {
+    let html = '';
+    let pos = 0;
+    for (const m of matches) {
+      const start = Math.max(pos, m.start);
+      if (start > m.end) continue;
+      html += this._findEsc(text.slice(pos, start));
+      const isCurrent = current && m.block === current.block && m.start === current.start;
+      html += `<mark class="find-mark${isCurrent ? ' find-mark-current' : ''}">${this._findEsc(text.slice(start, m.end))}</mark>`;
+      pos = m.end;
+    }
+    html += this._findEsc(text.slice(pos));
+    return html;
+  }
+
+  _layoutSayLayer(block) {
+    const content = block.querySelector(':scope > .block-content');
+    const ta = content?.querySelector(':scope > textarea');
+    const layer = content?.querySelector(':scope > .say-find-layer');
+    if (!ta || !layer) return;
+    const cs = getComputedStyle(ta);
+    const cr = content.getBoundingClientRect();
+    const tr = ta.getBoundingClientRect();
+    Object.assign(layer.style, {
+      left: (tr.left - cr.left + content.scrollLeft) + 'px',
+      top: (tr.top - cr.top + content.scrollTop) + 'px',
+      width: ta.clientWidth + 'px',
+      height: ta.clientHeight + 'px',
+      padding: cs.padding,
+      border: '0',
+      borderRadius: cs.borderRadius,
+      fontFamily: cs.fontFamily,
+      fontSize: cs.fontSize,
+      fontWeight: cs.fontWeight,
+      lineHeight: cs.lineHeight,
+      letterSpacing: cs.letterSpacing,
+      boxSizing: 'border-box'
+    });
+    layer.scrollTop = ta.scrollTop;
+  }
+
+  _ensureSayLayer(block) {
+    const content = block.querySelector(':scope > .block-content');
+    const ta = content?.querySelector(':scope > textarea');
+    if (!content || !ta) return null;
+    let layer = content.querySelector(':scope > .say-find-layer');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.className = 'say-find-layer';
+      content.classList.add('has-find-layer');
+      content.insertBefore(layer, content.firstChild);
+      layer._ta = ta;
+      layer._syncScroll = () => { layer.scrollTop = ta.scrollTop; };
+      ta.addEventListener('scroll', layer._syncScroll);
+      if (typeof ResizeObserver !== 'undefined') {
+        layer._resizeObserver = new ResizeObserver(() => this._layoutSayLayer(block));
+        layer._resizeObserver.observe(ta);
+      }
+    }
+    this._layoutSayLayer(block);
+    return layer;
+  }
+
+  _renderSayFindMarks(block, matches, current) {
+    const layer = this._ensureSayLayer(block);
+    if (!layer) return false;
+    const text = layer._ta?.value || '';
+    layer.innerHTML = this._findMarkHtml(text, matches, current);
+    this._layoutSayLayer(block);
+    return true;
+  }
+
+  _renderSectionFindMarks(block, matches, current) {
+    const display = block.querySelector(':scope > .block-content > .section-display');
+    if (!display) return false;
+    const title = block._sectionTitle || '';
+    display.innerHTML = '📌 ' + this._findMarkHtml(title, matches, current);
+    return true;
+  }
+
   highlightFindMatches(matches, current = null) {
     this.clearFindHighlights();
-    const blocks = Array.from(new Set((matches || []).map(m => m.block)));
-    blocks.forEach(b => b.classList.add('find-hit'));
+    const byBlock = new Map();
+    for (const m of matches || []) {
+      if (!byBlock.has(m.block)) byBlock.set(m.block, []);
+      byBlock.get(m.block).push(m);
+    }
+    const blocks = [];
+    for (const [block, list] of byBlock) {
+      block.classList.add('find-hit');
+      blocks.push(block);
+      this._renderSayFindMarks(block, list, current) || this._renderSectionFindMarks(block, list, current);
+    }
     this._findHitBlocks = blocks;
     if (current?.block) {
       current.block.classList.add('find-current');
       this.scrollToBlockId(current.block.dataset.id);
+      // 让当前命中在文本框里也尽量滚到可视区中部
+      const ta = current.block.querySelector(':scope > .block-content > textarea');
+      if (ta) {
+        const line = (ta.value.slice(0, current.start).match(/\n/g) || []).length;
+        const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+        ta.scrollTop = Math.max(0, line * lh - ta.clientHeight / 2 + lh);
+        ta.dispatchEvent(new Event('scroll'));
+      }
     }
   }
 
   clearFindHighlights() {
     (this._findHitBlocks || []).forEach(b => b.classList.remove('find-hit', 'find-current'));
     this._findHitBlocks = null;
+    this.container.querySelectorAll('.say-find-layer').forEach(layer => {
+      if (layer._resizeObserver) layer._resizeObserver.disconnect();
+      if (layer._ta && layer._syncScroll) layer._ta.removeEventListener('scroll', layer._syncScroll);
+      layer.remove();
+      layer.parentElement?.classList.remove('has-find-layer');
+    });
+    this.container.querySelectorAll('.block-content.has-find-layer').forEach(el => el.classList.remove('has-find-layer'));
+    this.container.querySelectorAll('.block[data-tag-name="section"]').forEach(block => {
+      const display = block.querySelector(':scope > .block-content > .section-display');
+      if (display) display.textContent = '📌 ' + (block._sectionTitle || '');
+    });
   }
 
   // ================= 字数统计 =================

@@ -58,6 +58,10 @@ function readPackageMeta() {
   };
 }
 
+function getFindWindow() {
+  return findWindow && !findWindow.isDestroyed() ? findWindow : null;
+}
+
 function getMainWindow() { return mainWindow; }
 
 function getMainTargetWindow() {
@@ -380,4 +384,4 @@ function openFindWindow() {
   });
 }
 
-module.exports = { createMainWindow, getMainWindow, openSettingsWindow, openFindWindow };
+module.exports = { createMainWindow, getMainWindow, openSettingsWindow, openFindWindow, getFindWindow };

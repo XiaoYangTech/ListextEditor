@@ -22,6 +22,7 @@
   const $ = (id) => document.getElementById(id);
   const state = { tab: 'find', searching: false };
   let searchTimer = null;
+  let lastActionAt = 0;
 
   function setStatus(text) {
     const el = $('findStatus');
@@ -64,7 +65,7 @@
 
   function scheduleSearch() {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(runSearch, 200);
+    searchTimer = setTimeout(runSearch, 120);
   }
 
   async function gotoStep(dir) {
@@ -77,6 +78,7 @@
   }
 
   async function replaceOne() {
+    lastActionAt = Date.now();
     const keyword = ($('findKeyword')?.value || '').trim();
     if (!keyword) { setStatus('请先输入查找内容'); return; }
     const res = await send('replace', {
@@ -90,6 +92,7 @@
   }
 
   async function replaceAll() {
+    lastActionAt = Date.now();
     const keyword = ($('findKeyword')?.value || '').trim();
     if (!keyword) { setStatus('请先输入查找内容'); return; }
     const res = await send('replaceAll', {
@@ -143,6 +146,14 @@
       if (e.key === 'Escape') { e.preventDefault(); window.close(); }
     });
   }
+
+  // 主窗口内容变化（编辑/撤销/替换）时，实时更新匹配数
+  api.onFindState?.((data) => {
+    if (Date.now() - lastActionAt < 800) return; // 刚点过按钮，保留按钮操作的结果文案
+    const total = Number(data?.total) || 0;
+    if (total) setStatus(`找到 ${total} 个匹配项${data?.index ? `（第 ${data.index} 处）` : ''}`);
+    else setStatus(document.getElementById('findKeyword')?.value.trim() ? '未找到匹配项' : '输入查找内容后开始查找');
+  });
 
   bind();
   switchTab('find');

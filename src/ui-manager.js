@@ -234,13 +234,40 @@ class UIManager {
       window.electronAPI.sendFindCommandResult(id, result || { ok: true });
     });
     window.electronAPI.onFindWindowClosed?.(() => {
+      this._findWindowOpen = false;
       this.app?.renderer?.clearFindHighlights?.();
       this._findState = null;
     });
   }
 
   openFindWindow() {
+    this._findWindowOpen = true;
     window.electronAPI?.openFindWindow?.();
+  }
+
+  // 主窗口内容变化（编辑、切换工程、撤销等）时重新算一遍匹配，并通知查找窗口更新数量
+  refreshFindState() {
+    if (!this._findWindowOpen) return;
+    if (this._findBusy) {
+      // 正在执行查找命令（比如替换），等命令结束再补一次，避免这次内容变化被丢掉
+      clearTimeout(this._findRefreshTimer);
+      this._findRefreshTimer = setTimeout(() => this.refreshFindState(), 150);
+      return;
+    }
+    const renderer = this.app?.renderer;
+    const state = this._findState;
+    if (!renderer || !state?.keyword) return;
+    let opts = {};
+    try { opts = JSON.parse(state.optsKey || '{}'); } catch (e) { opts = {}; }
+    const matches = renderer.findMatches(state.keyword, opts);
+    state.matches = matches;
+    if (state.index >= matches.length) state.index = -1;
+    const current = state.index >= 0 ? matches[state.index] : null;
+    renderer.highlightFindMatches(matches, current);
+    window.electronAPI?.sendFindState?.({
+      total: matches.length,
+      index: current ? state.index + 1 : 0
+    });
   }
 
   _findStateOf() {
@@ -249,6 +276,18 @@ class UIManager {
   }
 
   handleFindCommand(cmd, payload) {
+    // 命令执行期间不要被内容变化触发的实时刷新打断
+    this._findBusy = true;
+    try {
+      return this._handleFindCommand(cmd, payload);
+    } finally {
+      setTimeout(() => { this._findBusy = false; }, 80);
+    }
+  }
+
+  _handleFindCommand(cmd, payload) {
+    // 收到查找窗口发来的命令即可视为窗口已打开（兼容外部直接调用 open-find-window 的情况）
+    this._findWindowOpen = true;
     const renderer = this.app?.renderer;
     if (!renderer) return { ok: false, error: '编辑器未就绪' };
     const keyword = String(payload.keyword || '').trim();
