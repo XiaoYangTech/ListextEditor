@@ -41,6 +41,34 @@ if (process.platform === 'linux' && process.env.LISTEXT_DISABLE_GPU === '1') {
   app.disableHardwareAcceleration();
 }
 
+// ---- 文件关联：双击 .lstx / 右键「新建」后打开工程 ----
+let mainWindowRef = null;
+let pendingOpenPath = null;
+
+// 从命令行参数里挑出工程文件路径（跳过 --devtools 之类的开关）
+function extractProjectPathFromArgv(argv) {
+  for (const raw of (Array.isArray(argv) ? argv.slice(1) : [])) {
+    if (typeof raw !== 'string' || !raw) continue;
+    if (raw.startsWith('-')) continue;
+    const candidate = raw.replace(/^"|"$/g, '');
+    if (/\.lstx$/i.test(candidate)) return candidate;
+  }
+  return null;
+}
+
+function openProjectInWindow(filePath) {
+  if (!filePath) return;
+  const win = mainWindowRef && !mainWindowRef.isDestroyed()
+    ? mainWindowRef
+    : BrowserWindow.getAllWindows()[0];
+  if (!win || win.isDestroyed()) { pendingOpenPath = filePath; return; }
+  const send = () => { try { win.webContents.send('menu-open-project', filePath); } catch { /* 忽略 */ } };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+  else send();
+  if (win.isMinimized()) win.restore();
+  win.focus();
+}
+
 // F12 toggle DevTools
 // 打包生产默认禁用 F12；后门：开发环境、LISTEXT_DEVTOOLS=1、或 --devtools 参数
 function bindDevToolsShortcut(win) {
@@ -69,7 +97,8 @@ async function initApp() {
   await applyProxySettings(settings);
 
   // Create main window
-  bindDevToolsShortcut(createMainWindow());
+  mainWindowRef = createMainWindow();
+  bindDevToolsShortcut(mainWindowRef);
 
   // Register IPC handlers
   registerIpcHandlers();
@@ -81,12 +110,44 @@ async function initApp() {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      bindDevToolsShortcut(createMainWindow());
+      mainWindowRef = createMainWindow();
+      bindDevToolsShortcut(mainWindowRef);
     }
   });
+
+  // 通过文件关联（双击 .lstx、右键「新建」后双击）启动时，自动打开该工程
+  const initialProjectPath = extractProjectPathFromArgv(process.argv) || pendingOpenPath;
+  pendingOpenPath = null;
+  if (initialProjectPath) openProjectInWindow(initialProjectPath);
 }
 
-initApp();
+// 单实例：再次双击 .lstx 时在已打开的窗口里打开，而不是起第二个进程抢文件锁
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (event, argv) => {
+    const projectPath = extractProjectPathFromArgv(argv);
+    if (projectPath) {
+      openProjectInWindow(projectPath);
+      return;
+    }
+    const win = mainWindowRef && !mainWindowRef.isDestroyed()
+      ? mainWindowRef
+      : BrowserWindow.getAllWindows()[0];
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+  // macOS 双击关联文件走 open-file 事件（可能在 ready 之前触发）
+  app.on('open-file', (event, filePath) => {
+    event.preventDefault();
+    if (app.isReady() && mainWindowRef) openProjectInWindow(filePath);
+    else pendingOpenPath = filePath;
+  });
+  initApp();
+}
 
 // 进程级异常落盘：渲染进程崩溃、GPU/网络等子进程退出（日志体系补齐）
 app.on('render-process-gone', (event, webContents, details) => {

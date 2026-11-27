@@ -297,6 +297,7 @@ class ListextEditor {
       if (this.playQueue?.isPlaying) this.ttsRenderer?.stopPlay();
       this.fileManager.markUnsaved();
       this.uiManager.refreshSectionJump();
+      this.uiManager.updateWordCount();
     };
     this.renderer.onChange(this._baseBlockChangeHandler);
   }
@@ -312,6 +313,7 @@ class ListextEditor {
       onInput: () => {
         this.fileManager.markUnsaved();
         this.syncCodeRolesToProject(this.codeEditor.getValue());
+        this.uiManager.updateWordCount();
       }
     });
   }
@@ -739,7 +741,7 @@ class ListextEditor {
       this.codeEditor.setProjectContext(projectData.roles, projectData.effects);
       this.codeEditor.refreshView();
     }
-
+    this.uiManager?.updateWordCount?.();
   }
 
   showUnsavedDialog(title) { return this.uiManager.showUnsavedDialog(title); }

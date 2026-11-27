@@ -217,6 +217,15 @@ function saveProjectPackage(filePath, payload) {
 function openProjectPackage(filePath, buffer) {
   if (!buffer && !fs.existsSync(filePath)) return { success: false, error: '文件不存在' };
 
+  // 资源管理器右键「新建 → 亿方听力大师工程文件」会先创建 0 字节文件，
+  // 这里按空工程打开（保存时再写入内容），避免提示“文件已损坏”
+  try {
+    const size = buffer ? buffer.length : fs.statSync(filePath).size;
+    if (size === 0) {
+      return { success: true, content: '', roles: [], effects: [], mode: 'block', empty: true, filePath };
+    }
+  } catch { /* 读大小失败时继续按正常包解析 */ }
+
   let zip;
   try {
     zip = buffer ? new AdmZip(buffer) : new AdmZip(filePath);

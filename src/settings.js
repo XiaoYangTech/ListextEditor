@@ -30,6 +30,8 @@ class SettingsManager {
     await this.loadAll();
     this.bindEvents();
     this.bindCachePage();
+    this.bindWatermarkSetting();
+    this.applyCleanEdition();
   }
 
   bindNavigation() {
@@ -56,6 +58,7 @@ class SettingsManager {
       shortcuts: '快捷键',
       layout: '布局',
       presets: '预设',
+      export: '导出',
       voices: '语音模型',
       proxy: '网络代理',
       cache: '缓存管理'
@@ -64,6 +67,7 @@ class SettingsManager {
     if (page === 'cache') this.loadCacheStats();
     if (page === 'presets') this.loadPresets();
     if (page === 'voices') this.loadVoices();
+    if (page === 'export') this.loadExportSettings();
   }
 
   // ===== 语音模型（开放神州公测）=====
@@ -490,6 +494,65 @@ class SettingsManager {
     const mode = document.getElementById('proxyMode')?.value;
     const group = document.getElementById('proxyUrlGroup');
     if (group) group.style.display = mode === 'manual' ? '' : 'none';
+  }
+
+  // ===== 导出设置：水印开关（从导出对话框移到这里）=====
+  async loadExportSettings() {
+    const api = window.electronAPI;
+    if (!api?.getSettings) return;
+    const settings = await api.getSettings().catch(() => null);
+    const cb = document.getElementById('watermarkEnabled');
+    if (cb) cb.checked = settings?.watermarkEnabled !== false;
+  }
+
+  applyCleanEdition() {
+    if (window.electronAPI?.buildFlags?.cleanEdition !== true) return;
+    // 纯净版导出不带水印：隐藏开关，显示说明
+    const group = document.getElementById('watermarkSettingGroup');
+    if (group) group.style.display = 'none';
+    const note = document.getElementById('cleanEditionNote');
+    if (note) note.style.display = '';
+  }
+
+  async saveWatermarkEnabled(enabled) {
+    const api = window.electronAPI;
+    if (!api?.getSettings || !api?.saveSettings) return false;
+    const current = (await api.getSettings().catch(() => null)) || {};
+    const res = await api.saveSettings({ ...current, watermarkEnabled: !!enabled });
+    return !!res?.success;
+  }
+
+  bindWatermarkSetting() {
+    const cb = document.getElementById('watermarkEnabled');
+    if (!cb) return;
+    cb.addEventListener('change', async () => {
+      if (cb.checked) {
+        await this.saveWatermarkEnabled(true);
+        return;
+      }
+      // 关闭水印前先「卖惨」，确认后才真正保存
+      cb.checked = true;
+      this.showWatermarkSobDialog();
+    });
+    const dialog = document.getElementById('watermarkSobDialog');
+    const close = () => dialog?.classList.remove('active');
+    document.getElementById('watermarkSobCloseTop')?.addEventListener('click', close);
+    document.getElementById('watermarkSobCancel')?.addEventListener('click', close);
+    document.getElementById('watermarkSobConfirm')?.addEventListener('click', async () => {
+      const ok = await this.saveWatermarkEnabled(false);
+      if (!ok) { close(); return; }
+      cb.checked = false;
+      close();
+      const msg = document.getElementById('exportSavedMsg');
+      if (msg) {
+        msg.textContent = '已关闭导出水印';
+        setTimeout(() => { msg.textContent = ''; }, 3000);
+      }
+    });
+  }
+
+  showWatermarkSobDialog() {
+    document.getElementById('watermarkSobDialog')?.classList.add('active');
   }
 }
 

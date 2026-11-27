@@ -115,6 +115,9 @@
       <div class="nav-item" data-page="presets">
         <span>预设</span>
       </div>
+      <div class="nav-item" data-page="export">
+        <span>导出</span>
+      </div>
       <div class="nav-item" data-page="voices">
         <span>语音模型</span>
       </div>
@@ -289,6 +292,29 @@
         </div>
       </div>
 
+      <!-- 导出设置页 -->
+      <div id="export-page" class="settings-page">
+        <div class="card">
+          <div class="card-title">导出音频</div>
+          <div class="form-group" id="watermarkSettingGroup">
+            <label style="display:flex;align-items:center;gap:8px;font-weight:400;cursor:pointer;">
+              <input type="checkbox" id="watermarkEnabled" style="width:auto;">
+              导出音频时在开头加入水印音频
+            </label>
+            <div class="hint">
+              水印是一段介绍本软件的语音，会加在导出音频的最前面（生成 LRC 字幕时，字幕时间轴也会同步后移）。关闭后导出的音频不再包含水印。<br>
+              导出对话框里不再提供这个开关，统一在这里设置。
+            </div>
+          </div>
+          <div class="form-group" id="cleanEditionNote" style="display:none;font-size:12px;color:var(--md-on-surface-variant);">
+            纯净版导出音频不包含水印，无需设置。
+          </div>
+        </div>
+        <div class="footer">
+          <span id="exportSavedMsg" style="font-size:12px;color:var(--md-success);margin-right:auto;"></span>
+        </div>
+      </div>
+
       <!-- 语音模型设置页（开放神州公测） -->
       <div id="voices-page" class="settings-page">
         <div class="card">
@@ -378,6 +404,35 @@
 
     </div>
   </main>
+
+
+  <!-- 关闭导出水印前的挽留弹窗（设置 → 导出） -->
+  <div id="watermarkSobDialog" class="dialog">
+    <div class="dialog-content" style="max-width:680px;width:680px;">
+      <div class="dialog-header"><h2>真的要关闭水印吗？</h2><button class="dialog-close" id="watermarkSobCloseTop">&times;</button></div>
+      <div class="dialog-body">
+        <div style="font-size:13px;line-height:1.9;">
+          <p style="margin:0 0 8px;">开源软件行走不易。</p>
+          <p style="margin:0 0 8px;">「亿方听力大师」不收费、不弹广告，也不会拿走你的任何数据，全靠一群人在业余时间维护。水印是这段介绍音频，也是我们唯一的「广告位」——它让更多老师和同学知道，这个软件还有人在坚持更新。</p>
+          <p style="margin:0 0 8px;">如果它帮到过你，希望你能<b>捐助支持</b>，或者把它<b>推荐给更多需要的人</b>。这比关掉水印更能帮我们走下去。</p>
+        </div>
+        <div style="display:flex;gap:28px;justify-content:center;margin:16px 0 4px;">
+          <div style="text-align:center;">
+            <img src="../assets/pay-qrcode/alipay.png" alt="支付宝收款码" style="width:150px;border-radius:8px;">
+            <div style="font-size:12px;color:var(--md-on-surface-variant);margin-top:4px;">支付宝</div>
+          </div>
+          <div style="text-align:center;">
+            <img src="../assets/pay-qrcode/weixin.png" alt="微信收款码" style="width:150px;border-radius:8px;">
+            <div style="font-size:12px;color:var(--md-on-surface-variant);margin-top:4px;">微信</div>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button class="btn btn-primary" id="watermarkSobCancel">保留水印</button>
+        <button class="btn btn-cancel" id="watermarkSobConfirm">仍然关闭</button>
+      </div>
+    </div>
+  </div>
 
   <script src="../src/log-forward.js"></script>
   <script src="../src/shortcut-defaults.js"></script>

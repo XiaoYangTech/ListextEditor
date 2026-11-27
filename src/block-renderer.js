@@ -58,6 +58,14 @@ class BlockRenderer {
         e.preventDefault();
         this.handleDragAutoScroll(this.container, e.clientY);
       });
+
+      // 兜底：拖拽在窗口外松手 / 窗口失焦时收不到 pointerup，幽灵块和占位符会一直留在界面上
+      window.addEventListener('blur', () => {
+        if (this._ptr) this._finishPointerDrag(null, true);
+      });
+      // 兜底：任何拖放/拖拽结束事件之后，清掉残留的占位符与 dragging 样式
+      document.addEventListener('dragend', () => this._cleanupDragLeftovers());
+      document.addEventListener('drop', () => setTimeout(() => this._cleanupDragLeftovers(), 0));
     }
   }
 
@@ -1344,6 +1352,22 @@ class BlockRenderer {
     return el;
   }
 
+  // 清理拖拽残留：占位符 / dragging 样式 / 重复块空提示
+  _cleanupDragLeftovers() {
+    this.clearPlaceholder();
+    this.stopDragAutoScroll();
+    this.container?.querySelectorAll('.block.dragging').forEach(b => b.classList.remove('dragging'));
+    if (this.multiGroupEl) {
+      this.multiGroupEl._hiddenBlocks?.forEach(b => { b.style.display = ''; });
+      this.multiGroupEl.remove();
+      this.multiGroupEl = null;
+    }
+    this.draggingBlock = null;
+    this.draggingMultiBlocks = null;
+    this.container?.classList.remove('pointer-dragging');
+    this.restoreAllRepeatEmptyStates();
+  }
+
   clearPlaceholder() {
     if (this.placeholderEl?.parentElement) this.placeholderEl.parentElement.removeChild(this.placeholderEl);
     this.placeholderEl = null;
@@ -1383,39 +1407,174 @@ class BlockRenderer {
     }, 1200);
   }
 
-  // 单块关键词匹配规则：分节匹配标题、音效匹配ID、朗读匹配文本、其余匹配块标题
-  _matchBlockForQuery(block, q) {
-    const tag = block.dataset.tagName || '';
-    if (tag === 'section') return (block._sectionTitle || '').toLowerCase().includes(q);
-    if (tag === 'fx') return (block._effectId || '').toLowerCase().includes(q);
-    const textarea = block.querySelector('textarea');
-    // 无 textarea 的块仅匹配标题，避免按钮/图标的 textContent 噪声
-    const text = textarea ? (textarea.value || '') : (block.querySelector('.block-title')?.textContent || '');
-    return text.toLowerCase().includes(q);
-  }
-
-  // startAfter 非空时从该块之后继续找（"找下一个"循环用）
-  findBlockByKeyword(keyword, startAfter = null) {
-    const q = (keyword || '').toLowerCase();
-    if (!q) return null;
-
-    const blocks = Array.from(this.container.querySelectorAll('.block'));
-    let skipping = !!startAfter;
-    for (const block of blocks) {
-      if (skipping) {
-        if (block === startAfter) skipping = false;
-        continue;
+  // ================= 查找替换（WPS 风格） =================
+  // 返回按文档顺序排列的匹配列表：[{ block, type: 'say'|'section', text, start, end }]
+  findMatches(keyword, opts = {}) {
+    const q = String(keyword ?? '');
+    if (!q) return [];
+    const caseSensitive = opts.caseSensitive === true;
+    const inSay = opts.say !== false;
+    const inSection = opts.section !== false;
+    const needle = caseSensitive ? q : q.toLowerCase();
+    const out = [];
+    const collect = (block, type, text) => {
+      const hay = caseSensitive ? text : text.toLowerCase();
+      let from = 0;
+      while (from <= hay.length) {
+        const idx = hay.indexOf(needle, from);
+        if (idx < 0) break;
+        out.push({ block, type, text, start: idx, end: idx + q.length });
+        from = idx + Math.max(1, q.length);
       }
-      if (this._matchBlockForQuery(block, q)) return block;
-    }
-    return null;
+    };
+    this.container.querySelectorAll('.block').forEach(block => {
+      const tag = block.dataset.tagName;
+      if (tag === 'section') {
+        if (inSection) collect(block, 'section', block._sectionTitle || '');
+        return;
+      }
+      if (!inSay) return;
+      const ta = block.querySelector(':scope > .block-content textarea');
+      if (ta) collect(block, 'say', ta.value || '');
+    });
+    return out;
   }
 
-  countByKeyword(keyword) {
-    const q = (keyword || '').toLowerCase();
-    if (!q) return 0;
-    return Array.from(this.container.querySelectorAll('.block'))
-      .filter(b => this._matchBlockForQuery(b, q)).length;
+  // 定位某处匹配：滚动到积木、选中；朗读块还会在文本框里选中该片段
+  focusSearchMatch(match) {
+    if (!match?.block) return;
+    this.scrollToBlockId(match.block.dataset.id);
+    if (match.type === 'say') {
+      const ta = match.block.querySelector(':scope > .block-content textarea');
+      if (ta) {
+        try {
+          ta.focus({ preventScroll: true });
+          ta.setSelectionRange(match.start, match.end);
+        } catch { /* 忽略选区失败 */ }
+      }
+    } else {
+      this.selectSingleBlock(match.block);
+    }
+  }
+
+  // 替换单处匹配；文本在使用者点击前被改过则放弃（返回 false）
+  replaceSearchMatch(match, replacement) {
+    if (!match?.block) return false;
+    const rep = String(replacement ?? '');
+    if (match.type === 'say') {
+      const ta = match.block.querySelector('textarea');
+      if (!ta) return false;
+      const text = ta.value || '';
+      if (text.slice(match.start, match.end) !== match.text.slice(match.start, match.end)) return false;
+      ta.value = text.slice(0, match.start) + rep + text.slice(match.end);
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+    const title = match.block._sectionTitle || '';
+    if (title.slice(match.start, match.end) !== match.text.slice(match.start, match.end)) return false;
+    this.setSectionTitle(match.block, title.slice(0, match.start) + rep + title.slice(match.end));
+    return true;
+  }
+
+  // 全部替换：按块从后往前替换，保证偏移不串位
+  replaceAllSearch(keyword, replacement, opts = {}) {
+    const matches = this.findMatches(keyword, opts);
+    if (!matches.length) return 0;
+    const rep = String(replacement ?? '');
+    const byBlock = new Map();
+    for (const m of matches) {
+      if (!byBlock.has(m.block)) byBlock.set(m.block, []);
+      byBlock.get(m.block).push(m);
+    }
+    let count = 0;
+    for (const [block, list] of byBlock) {
+      if (list[0].type === 'say') {
+        const ta = block.querySelector(':scope > .block-content textarea');
+        if (!ta) continue;
+        let text = ta.value || '';
+        for (const m of list.slice().sort((a, b) => b.start - a.start)) {
+          text = text.slice(0, m.start) + rep + text.slice(m.end);
+          count++;
+        }
+        ta.value = text;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        let title = block._sectionTitle || '';
+        for (const m of list.slice().sort((a, b) => b.start - a.start)) {
+          title = title.slice(0, m.start) + rep + title.slice(m.end);
+          count++;
+        }
+        this.setSectionTitle(block, title);
+      }
+    }
+    if (count) this.onBlockChange();
+    return count;
+  }
+
+  setSectionTitle(block, title) {
+    if (!block) return;
+    const value = String(title ?? '').trim() || LISTEXT_CONSTANTS.DEFAULT_SECTION_TITLE;
+    block._sectionTitle = value;
+    const display = block.querySelector('.section-display');
+    if (display) display.textContent = `📌 ${value}`;
+  }
+
+  // 高亮所有含匹配的积木（查找全部用），若干秒后自动清除
+  highlightSearchMatches(matches, duration = 3000) {
+    this.clearSearchHighlights();
+    const blocks = Array.from(new Set((matches || []).map(m => m.block)));
+    blocks.forEach(b => b.classList.add('find-highlight'));
+    this._findHighlightBlocks = blocks;
+    clearTimeout(this._findHighlightTimer);
+    this._findHighlightTimer = setTimeout(() => this.clearSearchHighlights(), duration);
+  }
+
+  clearSearchHighlights() {
+    (this._findHighlightBlocks || []).forEach(b => b.classList.remove('find-highlight'));
+    this._findHighlightBlocks = null;
+  }
+
+  // ================= 字数统计 =================
+  _textStats(text, acc) {
+    const s = String(text || '');
+    acc.chars += s.length;
+    acc.charsNoSpace += s.replace(/\s/g, '').length;
+    acc.chinese += (s.match(/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
+    acc.englishWords += (s.match(/[A-Za-z]+(?:['’\-][A-Za-z]+)*/g) || []).length;
+    acc.numbers += (s.match(/\d+(?:[.,]\d+)*/g) || []).length;
+    acc.punctuation += (s.match(/[\p{P}\p{S}]/gu) || []).length;
+    return acc;
+  }
+
+  getDocumentStats() {
+    const content = window.app?.getContent?.() || '';
+    let ast = [];
+    try { ast = this.parser.parse(content) || []; } catch { ast = []; }
+    const acc = {
+      chars: 0, charsNoSpace: 0, chinese: 0, englishWords: 0, numbers: 0, punctuation: 0,
+      blocks: { say: 0, pause: 0, repeat: 0, section: 0, fx: 0, divider: 0 }, blocksTotal: 0
+    };
+    const walk = (nodes, factor) => {
+      for (const node of nodes || []) {
+        if (!node || node.type !== 'element') continue;
+        const attrs = node.attrs || {};
+        const tag = node.tagName;
+        if (acc.blocks[tag] !== undefined) acc.blocks[tag]++;
+        acc.blocksTotal++;
+        if (tag === 'say') {
+          this._textStats(node.content || '', acc);
+        } else if (tag === 'section') {
+          this._textStats(attrs.title || '', acc);
+        } else if (tag === 'repeat') {
+          const count = Math.max(1, parseInt(attrs.count, 10) || LISTEXT_CONSTANTS.DEFAULT_REPEAT_COUNT);
+          walk(node.children, factor * count);
+        }
+      }
+    };
+    walk(ast, 1);
+    acc.wordCount = acc.chinese + acc.englishWords + acc.numbers;
+    acc.roles = (window.app?.tabManager?.getActiveTab()?.roles || []).length;
+    return acc;
   }
 
   getTopLevelBlocks() {
@@ -1631,6 +1790,8 @@ class BlockRenderer {
     this.container?.classList.remove('pointer-dragging');
 
     if (!d.started) { this._cleanupGhost(d); return; }
+    // 工具条拖拽松手后浏览器还会补发一次 click（会又插一个积木），这里标记一下让 click 处理器吞掉
+    if (d.sourceEl) this._suppressToolbarClickUntil = Date.now() + 200;
     const placement = canceled ? null : this._currentPlacement;
     this._currentPlacement = null;
     const moves = d.moves;

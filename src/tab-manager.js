@@ -559,6 +559,11 @@ class TabManager {
   showHomePage(show) {
     if (this.homePage) this.homePage.style.display = show ? 'flex' : 'none';
     if (this.editorPanel) this.editorPanel.style.display = show ? 'none' : 'flex';
+    // 主页没有打开工程：状态栏的字数统计与保存状态提示都不适用，隐藏掉
+    const wordCountEl = document.getElementById('wordCountInfo');
+    if (wordCountEl) wordCountEl.style.display = show ? 'none' : '';
+    const fileEl = document.getElementById('currentFile');
+    if (fileEl) fileEl.style.display = show ? 'none' : '';
     if (show) {
       this.renderRecentProjects();
       window.electronAPI?.sendTabContext?.(true);

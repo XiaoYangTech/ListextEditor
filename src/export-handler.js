@@ -41,6 +41,9 @@ class ExportHandler {
 
     closeBtn?.addEventListener('click', () => dialog.classList.remove('active'));
     cancelBtn?.addEventListener('click', () => dialog.classList.remove('active'));
+    document.getElementById('btnExportOpenSettings')?.addEventListener('click', () => {
+      window.electronAPI?.openSettingsWindow?.();
+    });
     browseBtn?.addEventListener('click', async () => {
       const dir = await this.api?.selectDirectory?.(this.exportDir);
       if (dir) {
@@ -118,7 +121,7 @@ class ExportHandler {
     return candidate;
   }
 
-  showExportDialog() {
+  async showExportDialog() {
     const dialog = document.getElementById('exportDialog');
     if (!dialog) { this.doExport(null); return; }
 
@@ -131,9 +134,13 @@ class ExportHandler {
     }
     if (dirInput) dirInput.value = this.exportDir || '';
     if (info) info.textContent = '';
-    // 水印复选框每次打开默认勾选，用户可自行取消
-    const wmBox = document.getElementById('exportWatermark');
-    if (wmBox) wmBox.checked = true;
+    // 水印开关已移到「设置 → 导出」，导出对话框只显示当前状态并给出跳转入口
+    try {
+      const settings = await window.electronAPI?.getSettings?.();
+      const enabled = settings?.watermarkEnabled !== false;
+      const stateEl = document.getElementById('exportWatermarkState');
+      if (stateEl) stateEl.textContent = window.electronAPI?.buildFlags?.cleanEdition ? '纯净版不加水印' : (enabled ? '开启' : '关闭');
+    } catch (e) { /* 读取设置失败时保持上次文案，不影响导出 */ }
     // 音质损伤滑块保留上次的值（同一工程连续导出时不用反复拖），仅刷新显示文字
     this._renderDegradeLabel?.();
     // 滑块在隐藏的对话框里改过值时，重新显示后滑块偶尔会停在旧位置；
@@ -435,9 +442,11 @@ class ExportHandler {
       this._updateProgress(80, '正在合成 MP3...');
       // 合成阶段无法中途取消，收起取消按钮避免误导
       document.getElementById('exportProgressCancel').style.display = 'none';
-      // 水印可选：勾选在音频开头加水印（默认），取消勾选则不加；纯净版一律不加（水印音频是作者声音）
+      // 水印开关统一在「设置 → 导出」维护；纯净版一律不加（水印音频是作者声音）
       const cleanEdition = window.electronAPI?.buildFlags?.cleanEdition === true;
-      const skipWatermark = cleanEdition || !document.getElementById('exportWatermark')?.checked;
+      const settingsNow = await window.electronAPI?.getSettings?.().catch(() => null);
+      const watermarkEnabled = settingsNow?.watermarkEnabled !== false;
+      const skipWatermark = cleanEdition || !watermarkEnabled;
       // LRC 字幕勾选即生成（与水印复选框互相独立：水印置开头时，
       // 字幕开头同样写水印文案，正文时间轴按主进程返回的水印时长整体后移）
       const wantLrc = !!document.getElementById('exportLrc')?.checked;

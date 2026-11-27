@@ -1903,3 +1903,47 @@ body.toolbar-left .toolbar {
   font-weight: 600;
 }
 .pointer-dragging { cursor: grabbing; }
+
+/* ===== 字数统计 ===== */
+.status-wordcount { cursor: pointer; padding: 1px 8px; border-radius: 4px; white-space: nowrap; }
+.status-wordcount:hover { background: rgba(255, 255, 255, .18); text-decoration: underline; }
+.wc-summary { font-size: 15px; font-weight: 600; margin-bottom: 12px; }
+.wc-table { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-size: 13px; }
+.wc-table .wc-label { color: var(--md-on-surface-variant); }
+.wc-table .wc-value { text-align: right; font-variant-numeric: tabular-nums; }
+.wc-table .wc-value.wc-strong { font-weight: 600; }
+
+.block.find-highlight { outline: 2px solid #FFA000; outline-offset: 2px; }
+
+/* 拖拽时占位符已出现在容器里，隐藏「拖入积木…」空提示，避免文字压在占位符/被拖积木上 */
+.repeat-drop-zone:has(> .sortable-placeholder) > .empty-state { display: none; }
+.block-container:has(> .sortable-placeholder) > .empty-state { display: none; }
+
+/* ===== 查找替换弹窗（覆盖 .form-group label / input 的默认整行样式）===== */
+#findReplaceDialog .dialog-content { width: 560px; max-width: 92vw; }
+#findReplaceDialog .dialog-body { padding: 16px 20px 20px; }
+#findReplaceDialog .form-group { margin-bottom: 14px; }
+#findReplaceDialog .form-group label { display: block; }
+#findReplaceDialog .form-group input[type="text"] { padding: 9px 12px; font-size: 13px; }
+.find-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--md-divider); margin: 0 0 16px; }
+.find-tab { border: none; background: none; padding: 8px 18px; font-size: 13px; color: var(--md-on-surface-variant); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.find-tab:hover { color: var(--md-primary); }
+.find-tab.active { color: var(--md-primary); border-bottom-color: var(--md-primary); font-weight: 600; }
+.find-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: 13px; margin: 2px 0 0; }
+.find-option-label { color: var(--md-on-surface-variant); font-size: 13px; }
+.find-options .find-check {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--md-on-surface);
+  cursor: pointer;
+  line-height: 1.4;
+}
+.find-options .find-check input[type="checkbox"] { width: 15px !important; height: 15px; margin: 0; padding: 0; flex-shrink: 0; }
+#findStatusText { font-size: 12px; color: var(--md-on-surface-variant); min-height: 18px; padding-top: 2px; }
+/* 字数统计表格收紧一点 */
+#wordCountDialog .dialog-content { width: 420px; max-width: 92vw; }
+#wordCountDialog .dialog-body { padding: 18px 20px 20px; }

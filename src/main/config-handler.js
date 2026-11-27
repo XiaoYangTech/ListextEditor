@@ -69,6 +69,9 @@ function getDefaultSettings() {
     firstLaunchDate: null,
     donationDismissed: false,
 
+    // 导出水印开关（设置 → 导出 统一维护；默认开启）
+    watermarkEnabled: true,
+
     // 匿名设备标识（人数统计用）：仅本机随机串，不含任何账号信息
     anonDeviceKey: ''
   };

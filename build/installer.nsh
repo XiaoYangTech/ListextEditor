@@ -15,3 +15,30 @@
   WriteRegExpandStr HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation "$PROGRAMFILES64\InspireWorks\ListextEditor"
   WriteRegExpandStr HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation "$PROGRAMFILES64\InspireWorks\ListextEditor"
 !macroend
+
+; ===== .lstx 文件关联 + 右键「新建 → 亿方听力大师工程文件」=====
+; electron-builder 的 fileAssociations 不会生成 ShellNew 项，这里手动注册；
+; 卸载时只在 .lstx 仍指向本程序时才清理，避免抢走别的安装来源。
+!macro customInstall
+  SetRegView 64
+  WriteRegStr HKCR ".lstx" "" "ListextEditor.Project"
+  WriteRegStr HKCR ".lstx" "Content Type" "application/vnd.listext.project"
+  WriteRegStr HKCR ".lstx\ShellNew" "NullFile" ""
+  WriteRegStr HKCR "ListextEditor.Project" "" "亿方听力大师工程文件"
+  WriteRegStr HKCR "ListextEditor.Project" "FriendlyTypeName" "亿方听力大师工程文件"
+  WriteRegStr HKCR "ListextEditor.Project\DefaultIcon" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME},0"
+  WriteRegStr HKCR "ListextEditor.Project\shell\open" "" "打开(&O)"
+  WriteRegStr HKCR "ListextEditor.Project\shell\open\command" "" '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+  ; 通知资源管理器刷新文件关联/新建菜单
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+!macro customUnInstall
+  SetRegView 64
+  ReadRegStr $0 HKCR ".lstx" ""
+  ${If} $0 == "ListextEditor.Project"
+    DeleteRegKey HKCR ".lstx"
+  ${EndIf}
+  DeleteRegKey HKCR "ListextEditor.Project"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend

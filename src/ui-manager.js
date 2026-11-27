@@ -96,7 +96,6 @@ class UIManager {
     this.viewModeSwitch = document.querySelector('.view-mode-switch');
 
     this.sectionJumpSelect = document.getElementById('sectionJumpSelect');
-    this.blockSearchInput = document.getElementById('blockSearchInput');
 
     this.unsavedDialog = document.getElementById('unsavedDialog');
     this.unsavedDialogBody = document.getElementById('unsavedDialogBody');
@@ -194,12 +193,22 @@ class UIManager {
 
   initToolbar() {
     document.querySelectorAll('.add-block-btn[data-type]').forEach(btn => {
-      btn.addEventListener('click', (e) => this.handleAddBlock(btn.dataset.type, e.shiftKey, e.altKey));
+      btn.addEventListener('click', (e) => {
+        // 从工具条拖拽松手时浏览器会补发 click，不拦截会重复插入一个空积木
+        const until = this.app?.renderer?._suppressToolbarClickUntil;
+        if (until && Date.now() < until) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        this.handleAddBlock(btn.dataset.type, e.shiftKey, e.altKey);
+      });
     });
 
     document.getElementById('btnRoleManager')?.addEventListener('click', () => this.openRoleManager());
     document.getElementById('btnAudioMixer')?.addEventListener('click', () => this.openAudioMixer());
-    document.getElementById('btnBlockSearch')?.addEventListener('click', () => this.searchInBlocks());
+    document.getElementById('btnBlockSearch')?.addEventListener('click', () => this.openFindReplaceDialog('find'));
+    document.getElementById('wordCountInfo')?.addEventListener('click', () => this.openWordCountDialog());
 
     this.sectionJumpSelect?.addEventListener('change', () => {
       const blockId = this.sectionJumpSelect.value;
@@ -207,43 +216,219 @@ class UIManager {
       this.app.renderer.scrollToBlockId(blockId);
     });
 
-    this.blockSearchInput?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') this.searchInBlocks();
-    });
+
   }
 
-  searchInBlocks() {
-    const keyword = (this.blockSearchInput?.value || '').trim();
-    if (!keyword) return;
+  // ================= 查找和替换（WPS 风格） =================
+  _frdBind() {
+    if (this._frdBound) return;
+    this._frdBound = true;
+    const $ = (id) => document.getElementById(id);
+    this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
+    const rerun = () => this._frdRefresh();
+    $('findKeyword')?.addEventListener('input', rerun);
+    $('findCaseSensitive')?.addEventListener('change', rerun);
+    $('findInSay')?.addEventListener('change', rerun);
+    $('findInSection')?.addEventListener('change', rerun);
+    $('findKeyword')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); this._frdNext(1); }
+    });
+    $('findTabFind')?.addEventListener('click', () => this._frdSetTab('find'));
+    $('findTabReplace')?.addEventListener('click', () => this._frdSetTab('replace'));
+    $('findDialogClose')?.addEventListener('click', () => this._frdClose());
+    $('findDialogCloseTop')?.addEventListener('click', () => this._frdClose());
+    $('findPrevBtn')?.addEventListener('click', () => this._frdNext(-1));
+    $('findNextBtn')?.addEventListener('click', () => this._frdNext(1));
+    $('findReplaceBtn')?.addEventListener('click', () => this._frdReplaceOne());
+    $('findReplaceAllBtn')?.addEventListener('click', () => this._frdReplaceAll());
+    $('findAllBtn')?.addEventListener('click', () => this._frdFindAll());
+  }
 
-    // 同一关键词连续搜索 = 找下一个；换词则从头开始
-    if (this._searchKeyword !== keyword) {
-      this._searchKeyword = keyword;
-      this._searchBlock = null;
-      this._searchCount = 0;
-    }
-    const total = this.app.renderer.countByKeyword(keyword);
-    if (!total) {
-      this.showInfoDialog?.('提示', `未找到: ${keyword}`);
-      this._searchBlock = null;
+  openFindReplaceDialog(tab = 'find') {
+    this._frdBind();
+    const dialog = document.getElementById('findReplaceDialog');
+    if (!dialog) return;
+    const input = document.getElementById('findKeyword');
+    this._frdSetTab(tab);
+    dialog.classList.add('active');
+    this._frdRefresh();
+    setTimeout(() => { try { input?.focus(); input?.select(); } catch { /* 忽略 */ } }, 30);
+  }
+
+  _frdClose() {
+    document.getElementById('findReplaceDialog')?.classList.remove('active');
+  }
+
+  _frdSetTab(tab) {
+    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
+    this._frd.tab = tab === 'replace' ? 'replace' : 'find';
+    document.getElementById('findTabFind')?.classList.toggle('active', this._frd.tab === 'find');
+    document.getElementById('findTabReplace')?.classList.toggle('active', this._frd.tab === 'replace');
+    const replaceGroup = document.getElementById('findReplaceGroup');
+    if (replaceGroup) replaceGroup.style.display = this._frd.tab === 'replace' ? '' : 'none';
+    const show = this._frd.tab === 'replace' ? '' : 'none';
+    const btnReplace = document.getElementById('findReplaceBtn');
+    const btnAll = document.getElementById('findReplaceAllBtn');
+    if (btnReplace) btnReplace.style.display = show;
+    if (btnAll) btnAll.style.display = show;
+  }
+
+  _frdOpts() {
+    return {
+      caseSensitive: !!document.getElementById('findCaseSensitive')?.checked,
+      say: document.getElementById('findInSay')?.checked !== false,
+      section: document.getElementById('findInSection')?.checked !== false
+    };
+  }
+
+  _frdSetStatus(text) {
+    const el = document.getElementById('findStatusText');
+    if (el) el.textContent = text;
+  }
+
+  // 重新收集匹配并提示匹配总数
+  _frdRefresh() {
+    const renderer = this.app?.renderer;
+    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
+    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
+    const state = this._frd;
+    if (!renderer || !keyword) {
+      state.matches = []; state.index = -1; state.keyword = '';
+      this._frdSetStatus(keyword ? '未找到匹配项' : '输入查找内容后开始查找');
       return;
     }
+    state.matches = renderer.findMatches(keyword, this._frdOpts());
+    state.keyword = keyword;
+    if (state.index < 0 || state.index >= state.matches.length) state.index = state.matches.length ? 0 : -1;
+    this._frdSetStatus(state.matches.length
+      ? `找到 ${state.matches.length} 个匹配项${state.index >= 0 ? `（当前第 ${state.index + 1} 处）` : ''}`
+      : '未找到匹配项');
+  }
 
-    const startAfter = (this._searchBlock && document.contains(this._searchBlock)) ? this._searchBlock : null;
-    let found = startAfter ? this.app.renderer.findBlockByKeyword(keyword, startAfter) : null;
-    if (found) {
-      this._searchCount++;
-    } else {
-      // 到底循环回第一个
-      found = this.app.renderer.findBlockByKeyword(keyword);
-      this._searchCount = 1;
+  _frdNext(dir) {
+    const renderer = this.app?.renderer;
+    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
+    if (!renderer || !keyword) { this._frdSetStatus('请先输入查找内容'); return; }
+    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
+    const state = this._frd;
+    if (!state.matches.length || state.keyword !== keyword) {
+      state.matches = renderer.findMatches(keyword, this._frdOpts());
+      state.keyword = keyword;
+      state.index = -1;
     }
-    if (!found) return;
+    if (!state.matches.length) { this._frdSetStatus('未找到匹配项'); return; }
+    state.index = (state.index + dir + state.matches.length) % state.matches.length;
+    renderer.focusSearchMatch(state.matches[state.index]);
+    this._frdSetStatus(`找到 ${state.matches.length} 个匹配项（第 ${state.index + 1} 处）`);
+    this.app.updateStatus(`已定位: ${keyword}（第 ${state.index + 1}/${state.matches.length} 处）`);
+  }
 
-    this._searchBlock = found;
-    this.app.renderer.scrollToBlockId(found.dataset.id);
-    this.app.renderer.selectSingleBlock(found);
-    this.app.updateStatus(`已定位: ${keyword}（第 ${this._searchCount}/${total} 个）`);
+  _frdReplaceOne() {
+    const renderer = this.app?.renderer;
+    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
+    const replacement = document.getElementById('findReplacement')?.value ?? '';
+    if (!renderer || !keyword) { this._frdSetStatus('请先输入查找内容'); return; }
+    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
+    const state = this._frd;
+    if (state.keyword !== keyword) {
+      state.matches = renderer.findMatches(keyword, this._frdOpts());
+      state.keyword = keyword;
+      state.index = -1;
+    }
+    if (!state.matches.length) { this._frdSetStatus('未找到匹配项'); return; }
+    if (state.index < 0 || state.index >= state.matches.length) state.index = 0;
+    const replacedAt = state.index;
+    const ok = renderer.replaceSearchMatch(state.matches[replacedAt], replacement);
+    if (!ok) { this._frdRefresh(); return; }
+    state.matches = renderer.findMatches(keyword, this._frdOpts());
+    state.index = state.matches.length ? Math.min(replacedAt, state.matches.length - 1) : -1;
+    this._frdSetStatus(state.matches.length
+      ? `已替换 1 处，剩余 ${state.matches.length} 个匹配项`
+      : '已替换 1 处，没有更多匹配项');
+    if (state.index >= 0) renderer.focusSearchMatch(state.matches[state.index]);
+  }
+
+  _frdReplaceAll() {
+    const renderer = this.app?.renderer;
+    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
+    const replacement = document.getElementById('findReplacement')?.value ?? '';
+    if (!renderer || !keyword) { this._frdSetStatus('请先输入查找内容'); return; }
+    const count = renderer.replaceAllSearch(keyword, replacement, this._frdOpts());
+    const matches = renderer.findMatches(keyword, this._frdOpts());
+    if (this._frd) { this._frd.matches = matches; this._frd.keyword = keyword; this._frd.index = matches.length ? 0 : -1; }
+    this._frdSetStatus(count ? `已替换 ${count} 处` : '未找到匹配项');
+    if (count) this.app.updateStatus(`查找替换完成：共替换 ${count} 处`);
+  }
+
+  _frdFindAll() {
+    const renderer = this.app?.renderer;
+    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
+    if (!renderer || !keyword) { this._frdSetStatus('请先输入查找内容'); return; }
+    const matches = renderer.findMatches(keyword, this._frdOpts());
+    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
+    this._frd.matches = matches;
+    this._frd.keyword = keyword;
+    this._frd.index = matches.length ? 0 : -1;
+    if (!matches.length) { this._frdSetStatus('未找到匹配项'); return; }
+    renderer.highlightSearchMatches(matches);
+    renderer.focusSearchMatch(matches[0]);
+    const blocks = new Set(matches.map(m => m.block)).size;
+    this._frdSetStatus(`找到 ${matches.length} 个匹配项，分布在 ${blocks} 个积木中（已高亮）`);
+  }
+
+  // ================= 字数统计 =================
+  updateWordCount() {
+    // 连续输入时防抖，避免每敲一个字就解析一遍整个工程
+    clearTimeout(this._wcTimer);
+    this._wcTimer = setTimeout(() => this._updateWordCountNow(), 250);
+  }
+
+  _updateWordCountNow() {
+    const el = document.getElementById('wordCountInfo');
+    if (!el) return;
+    try {
+      const stats = this.app?.renderer?.getDocumentStats?.() || null;
+      this._docStats = stats;
+      el.textContent = stats ? `字数 ${stats.wordCount} · ${stats.blocksTotal} 块` : '字数 0';
+    } catch (e) {
+      el.textContent = '字数 -';
+    }
+  }
+
+  openWordCountDialog() {
+    const dialog = document.getElementById('wordCountDialog');
+    const renderer = this.app?.renderer;
+    if (!dialog || !renderer) return;
+    const stats = renderer.getDocumentStats();
+    this._docStats = stats;
+    const summary = document.getElementById('wordCountSummary');
+    if (summary) summary.textContent = `字数 ${stats.wordCount} · 字符 ${stats.charsNoSpace}`;
+    const table = document.getElementById('wordCountTable');
+    if (table) {
+      const rows = [
+        ['朗读块', `${stats.blocks.say} 个`],
+        ['分节块', `${stats.blocks.section} 个`],
+        ['重复块', `${stats.blocks.repeat} 个`],
+        ['停顿块', `${stats.blocks.pause} 个`],
+        ['音效块', `${stats.blocks.fx} 个`],
+        ['分割线', `${stats.blocks.divider} 个`],
+        ['积木总数', `${stats.blocksTotal} 个`],
+        ['字数', `${stats.wordCount}`],
+        ['中文字符', `${stats.chinese}`],
+        ['英文单词', `${stats.englishWords}`],
+        ['数字', `${stats.numbers}`],
+        ['标点符号', `${stats.punctuation}`],
+        ['字符数（不计空格）', `${stats.charsNoSpace}`],
+        ['字符数（计空格）', `${stats.chars}`],
+        ['角色数量', `${stats.roles}`]
+      ];
+      table.innerHTML = rows.map(([k, v], i) =>
+        `<div class="wc-label">${this.escapeHtml(k)}</div><div class="wc-value${i === 7 ? ' wc-strong' : ''}">${this.escapeHtml(v)}</div>`).join('');
+    }
+    const close = () => dialog.classList.remove('active');
+    document.getElementById('wordCountClose')?.addEventListener('click', close, { once: true });
+    document.getElementById('wordCountCloseTop')?.addEventListener('click', close, { once: true });
+    dialog.classList.add('active');
   }
 
   refreshSectionJump() {
@@ -1003,6 +1188,15 @@ class UIManager {
       const textActive = this.app.isTextInputActive();
       const codeEditorActive = document.activeElement === this.app.codeEditor?.editor;
       const isHome = this.app.tabManager?.getActiveTab()?.isHome === true;
+
+      // 查找 / 替换（WPS 风格）：Ctrl+F 查找、Ctrl+H 替换
+      if (isMod && !e.altKey && !e.shiftKey && (key === 'f' || key === 'h')) {
+        if (!isHome) {
+          e.preventDefault();
+          this.openFindReplaceDialog(key === 'h' ? 'replace' : 'find');
+          return;
+        }
+      }
 
       if (this.matchShortcut(e, this.shortcuts.save)) {
         e.preventDefault();
