@@ -29,6 +29,7 @@ class UIManager {
     } catch (e) {}
 
     this.initDialogs();
+    this.initFindCommands();
     this.initSplitDivider();
     this.loadShortcuts().then(() => this.initKeyboardShortcuts());
 
@@ -207,7 +208,7 @@ class UIManager {
 
     document.getElementById('btnRoleManager')?.addEventListener('click', () => this.openRoleManager());
     document.getElementById('btnAudioMixer')?.addEventListener('click', () => this.openAudioMixer());
-    document.getElementById('btnBlockSearch')?.addEventListener('click', () => this.openFindReplaceDialog('find'));
+    document.getElementById('btnBlockSearch')?.addEventListener('click', () => this.openFindWindow());
     document.getElementById('wordCountInfo')?.addEventListener('click', () => this.openWordCountDialog());
 
     this.sectionJumpSelect?.addEventListener('change', () => {
@@ -219,161 +220,114 @@ class UIManager {
 
   }
 
-  // ================= 查找和替换（WPS 风格） =================
-  _frdBind() {
-    if (this._frdBound) return;
-    this._frdBound = true;
-    const $ = (id) => document.getElementById(id);
-    this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
-    const rerun = () => this._frdRefresh();
-    $('findKeyword')?.addEventListener('input', rerun);
-    $('findCaseSensitive')?.addEventListener('change', rerun);
-    $('findInSay')?.addEventListener('change', rerun);
-    $('findInSection')?.addEventListener('change', rerun);
-    $('findKeyword')?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); this._frdNext(1); }
+  // ================= 查找和替换（独立窗口） =================
+  // 查找窗口只发命令，真正的查找/替换/高亮在这里执行（积木 DOM 在主窗口）
+  initFindCommands() {
+    if (!window.electronAPI?.onFindCommand) return;
+    window.electronAPI.onFindCommand((id, cmd, payload) => {
+      let result;
+      try {
+        result = this.handleFindCommand(cmd, payload || {});
+      } catch (e) {
+        result = { ok: false, error: e?.message || String(e) };
+      }
+      window.electronAPI.sendFindCommandResult(id, result || { ok: true });
     });
-    $('findTabFind')?.addEventListener('click', () => this._frdSetTab('find'));
-    $('findTabReplace')?.addEventListener('click', () => this._frdSetTab('replace'));
-    $('findDialogClose')?.addEventListener('click', () => this._frdClose());
-    $('findDialogCloseTop')?.addEventListener('click', () => this._frdClose());
-    $('findPrevBtn')?.addEventListener('click', () => this._frdNext(-1));
-    $('findNextBtn')?.addEventListener('click', () => this._frdNext(1));
-    $('findReplaceBtn')?.addEventListener('click', () => this._frdReplaceOne());
-    $('findReplaceAllBtn')?.addEventListener('click', () => this._frdReplaceAll());
-    $('findAllBtn')?.addEventListener('click', () => this._frdFindAll());
+    window.electronAPI.onFindWindowClosed?.(() => {
+      this.app?.renderer?.clearFindHighlights?.();
+      this._findState = null;
+    });
   }
 
-  openFindReplaceDialog(tab = 'find') {
-    this._frdBind();
-    const dialog = document.getElementById('findReplaceDialog');
-    if (!dialog) return;
-    const input = document.getElementById('findKeyword');
-    this._frdSetTab(tab);
-    dialog.classList.add('active');
-    this._frdRefresh();
-    setTimeout(() => { try { input?.focus(); input?.select(); } catch { /* 忽略 */ } }, 30);
+  openFindWindow() {
+    window.electronAPI?.openFindWindow?.();
   }
 
-  _frdClose() {
-    document.getElementById('findReplaceDialog')?.classList.remove('active');
+  _findStateOf() {
+    if (!this._findState) this._findState = { keyword: '', optsKey: '', matches: [], index: -1 };
+    return this._findState;
   }
 
-  _frdSetTab(tab) {
-    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
-    this._frd.tab = tab === 'replace' ? 'replace' : 'find';
-    document.getElementById('findTabFind')?.classList.toggle('active', this._frd.tab === 'find');
-    document.getElementById('findTabReplace')?.classList.toggle('active', this._frd.tab === 'replace');
-    const replaceGroup = document.getElementById('findReplaceGroup');
-    if (replaceGroup) replaceGroup.style.display = this._frd.tab === 'replace' ? '' : 'none';
-    const show = this._frd.tab === 'replace' ? '' : 'none';
-    const btnReplace = document.getElementById('findReplaceBtn');
-    const btnAll = document.getElementById('findReplaceAllBtn');
-    if (btnReplace) btnReplace.style.display = show;
-    if (btnAll) btnAll.style.display = show;
-  }
+  handleFindCommand(cmd, payload) {
+    const renderer = this.app?.renderer;
+    if (!renderer) return { ok: false, error: '编辑器未就绪' };
+    const keyword = String(payload.keyword || '').trim();
+    const replacement = payload.replacement ?? '';
+    const opts = payload.opts || {};
+    const state = this._findStateOf();
+    const optsKey = JSON.stringify(opts);
 
-  _frdOpts() {
-    return {
-      caseSensitive: !!document.getElementById('findCaseSensitive')?.checked,
-      say: document.getElementById('findInSay')?.checked !== false,
-      section: document.getElementById('findInSection')?.checked !== false
+    const collect = () => {
+      state.matches = keyword ? renderer.findMatches(keyword, opts) : [];
+      state.keyword = keyword;
+      state.optsKey = optsKey;
+      return state.matches;
     };
-  }
+    // 关键词/选项变了，或结构可能已被上一次操作改动 → 重新收集
+    const ensure = () => {
+      if (state.keyword !== keyword || state.optsKey !== optsKey || !state.matches.length) collect();
+      return state.matches;
+    };
 
-  _frdSetStatus(text) {
-    const el = document.getElementById('findStatusText');
-    if (el) el.textContent = text;
-  }
-
-  // 重新收集匹配并提示匹配总数
-  _frdRefresh() {
-    const renderer = this.app?.renderer;
-    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
-    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
-    const state = this._frd;
-    if (!renderer || !keyword) {
-      state.matches = []; state.index = -1; state.keyword = '';
-      this._frdSetStatus(keyword ? '未找到匹配项' : '输入查找内容后开始查找');
-      return;
+    switch (cmd) {
+      case 'search': {
+        collect();
+        state.index = -1;
+        renderer.highlightFindMatches(state.matches, null);
+        // 有命中就滚到第一处，输入完立刻能看到高亮在哪
+        if (state.matches.length) renderer.scrollToBlockId(state.matches[0].block.dataset.id);
+        return { ok: true, total: state.matches.length, blocks: new Set(state.matches.map(m => m.block)).size };
+      }
+      case 'clear': {
+        renderer.clearFindHighlights();
+        state.matches = []; state.keyword = ''; state.index = -1;
+        return { ok: true };
+      }
+      case 'next':
+      case 'prev': {
+        ensure();
+        if (!state.matches.length) return { ok: true, total: 0, index: 0 };
+        const dir = cmd === 'next' ? 1 : -1;
+        state.index = state.index < 0
+          ? (dir === 1 ? 0 : state.matches.length - 1)
+          : (state.index + dir + state.matches.length) % state.matches.length;
+        const match = state.matches[state.index];
+        renderer.highlightFindMatches(state.matches, match);
+        return { ok: true, total: state.matches.length, index: state.index + 1 };
+      }
+      case 'replace': {
+        ensure();
+        if (!state.matches.length) return { ok: true, replaced: 0, total: 0 };
+        if (state.index < 0 || state.index >= state.matches.length) state.index = 0;
+        const replacedAt = state.index;
+        const ok = renderer.replaceSearchMatch(state.matches[replacedAt], replacement);
+        if (!ok) {
+          collect();
+          renderer.highlightFindMatches(state.matches, null);
+          return { ok: true, replaced: 0, total: state.matches.length };
+        }
+        collect();
+        state.index = state.matches.length ? Math.min(replacedAt, state.matches.length - 1) : -1;
+        renderer.highlightFindMatches(state.matches, state.index >= 0 ? state.matches[state.index] : null);
+        return { ok: true, replaced: 1, total: state.matches.length, index: state.index + 1 };
+      }
+      case 'replaceAll': {
+        const count = renderer.replaceAllSearch(keyword, replacement, opts);
+        collect();
+        state.index = state.matches.length ? 0 : -1;
+        renderer.highlightFindMatches(state.matches, null);
+        return { ok: true, replaced: count, total: state.matches.length };
+      }
+      case 'findAll': {
+        collect();
+        if (!state.matches.length) return { ok: true, total: 0, blocks: 0 };
+        state.index = 0;
+        renderer.highlightFindMatches(state.matches, state.matches[0]);
+        return { ok: true, total: state.matches.length, blocks: new Set(state.matches.map(m => m.block)).size };
+      }
+      default:
+        return { ok: false, error: '未知命令: ' + cmd };
     }
-    state.matches = renderer.findMatches(keyword, this._frdOpts());
-    state.keyword = keyword;
-    if (state.index < 0 || state.index >= state.matches.length) state.index = state.matches.length ? 0 : -1;
-    this._frdSetStatus(state.matches.length
-      ? `找到 ${state.matches.length} 个匹配项${state.index >= 0 ? `（当前第 ${state.index + 1} 处）` : ''}`
-      : '未找到匹配项');
-  }
-
-  _frdNext(dir) {
-    const renderer = this.app?.renderer;
-    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
-    if (!renderer || !keyword) { this._frdSetStatus('请先输入查找内容'); return; }
-    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
-    const state = this._frd;
-    if (!state.matches.length || state.keyword !== keyword) {
-      state.matches = renderer.findMatches(keyword, this._frdOpts());
-      state.keyword = keyword;
-      state.index = -1;
-    }
-    if (!state.matches.length) { this._frdSetStatus('未找到匹配项'); return; }
-    state.index = (state.index + dir + state.matches.length) % state.matches.length;
-    renderer.focusSearchMatch(state.matches[state.index]);
-    this._frdSetStatus(`找到 ${state.matches.length} 个匹配项（第 ${state.index + 1} 处）`);
-    this.app.updateStatus(`已定位: ${keyword}（第 ${state.index + 1}/${state.matches.length} 处）`);
-  }
-
-  _frdReplaceOne() {
-    const renderer = this.app?.renderer;
-    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
-    const replacement = document.getElementById('findReplacement')?.value ?? '';
-    if (!renderer || !keyword) { this._frdSetStatus('请先输入查找内容'); return; }
-    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
-    const state = this._frd;
-    if (state.keyword !== keyword) {
-      state.matches = renderer.findMatches(keyword, this._frdOpts());
-      state.keyword = keyword;
-      state.index = -1;
-    }
-    if (!state.matches.length) { this._frdSetStatus('未找到匹配项'); return; }
-    if (state.index < 0 || state.index >= state.matches.length) state.index = 0;
-    const replacedAt = state.index;
-    const ok = renderer.replaceSearchMatch(state.matches[replacedAt], replacement);
-    if (!ok) { this._frdRefresh(); return; }
-    state.matches = renderer.findMatches(keyword, this._frdOpts());
-    state.index = state.matches.length ? Math.min(replacedAt, state.matches.length - 1) : -1;
-    this._frdSetStatus(state.matches.length
-      ? `已替换 1 处，剩余 ${state.matches.length} 个匹配项`
-      : '已替换 1 处，没有更多匹配项');
-    if (state.index >= 0) renderer.focusSearchMatch(state.matches[state.index]);
-  }
-
-  _frdReplaceAll() {
-    const renderer = this.app?.renderer;
-    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
-    const replacement = document.getElementById('findReplacement')?.value ?? '';
-    if (!renderer || !keyword) { this._frdSetStatus('请先输入查找内容'); return; }
-    const count = renderer.replaceAllSearch(keyword, replacement, this._frdOpts());
-    const matches = renderer.findMatches(keyword, this._frdOpts());
-    if (this._frd) { this._frd.matches = matches; this._frd.keyword = keyword; this._frd.index = matches.length ? 0 : -1; }
-    this._frdSetStatus(count ? `已替换 ${count} 处` : '未找到匹配项');
-    if (count) this.app.updateStatus(`查找替换完成：共替换 ${count} 处`);
-  }
-
-  _frdFindAll() {
-    const renderer = this.app?.renderer;
-    const keyword = (document.getElementById('findKeyword')?.value || '').trim();
-    if (!renderer || !keyword) { this._frdSetStatus('请先输入查找内容'); return; }
-    const matches = renderer.findMatches(keyword, this._frdOpts());
-    if (!this._frd) this._frd = { matches: [], index: -1, keyword: '', tab: 'find' };
-    this._frd.matches = matches;
-    this._frd.keyword = keyword;
-    this._frd.index = matches.length ? 0 : -1;
-    if (!matches.length) { this._frdSetStatus('未找到匹配项'); return; }
-    renderer.highlightSearchMatches(matches);
-    renderer.focusSearchMatch(matches[0]);
-    const blocks = new Set(matches.map(m => m.block)).size;
-    this._frdSetStatus(`找到 ${matches.length} 个匹配项，分布在 ${blocks} 个积木中（已高亮）`);
   }
 
   // ================= 字数统计 =================
@@ -1189,11 +1143,11 @@ class UIManager {
       const codeEditorActive = document.activeElement === this.app.codeEditor?.editor;
       const isHome = this.app.tabManager?.getActiveTab()?.isHome === true;
 
-      // 查找 / 替换（WPS 风格）：Ctrl+F 查找、Ctrl+H 替换
+      // 查找 / 替换：Ctrl+F 或 Ctrl+H 打开独立查找窗口
       if (isMod && !e.altKey && !e.shiftKey && (key === 'f' || key === 'h')) {
         if (!isHome) {
           e.preventDefault();
-          this.openFindReplaceDialog(key === 'h' ? 'replace' : 'find');
+          this.openFindWindow();
           return;
         }
       }

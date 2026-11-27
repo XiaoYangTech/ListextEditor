@@ -71,6 +71,7 @@
       "preload.js",
       "pages/index.html",
       "pages/settings.html",
+      "pages/find.html",
       "src/**/*",
       "vendor/openshenzhou/index.js",
       "vendor/openshenzhou/lib/**/*",

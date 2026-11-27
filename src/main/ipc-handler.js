@@ -24,7 +24,7 @@ const { execFile, spawn } = require('child_process');
 const ffmpegStatic = require('ffmpeg-static');
 const AdmZip = require('adm-zip');
 const { ensureDir } = require('./utils');
-const { openSettingsWindow } = require('./window-manager');
+const { openSettingsWindow, openFindWindow, getMainWindow } = require('./window-manager');
 const { scanBuiltInSounds } = require('./sound-handler');
 const fileLocker = require('./file-locker');
 const crypto = require('crypto');
@@ -727,6 +727,40 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('open-settings-window', async () => { openSettingsWindow(); return { success: true }; });
+
+  // 查找窗口：只负责开窗；真正的查找/替换在主窗口渲染层执行（那里有积木 DOM）
+  ipcMain.handle('open-find-window', async () => { openFindWindow(); return { success: true }; });
+
+  // 查找窗口 → 主窗口渲染层的命令转发（带超时，主窗口无响应时返回错误而不是一直挂着）
+  const pendingFindCommands = new Map();
+  let findCommandSeq = 0;
+  ipcMain.handle('find-command', async (event, cmd, payload) => {
+    const main = getMainWindow();
+    if (!main || main.isDestroyed()) return { ok: false, error: '主窗口不可用' };
+    const id = ++findCommandSeq;
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pendingFindCommands.delete(id);
+        resolve({ ok: false, error: '主窗口未响应' });
+      }, 5000);
+      pendingFindCommands.set(id, (result) => {
+        clearTimeout(timer);
+        pendingFindCommands.delete(id);
+        resolve(result);
+      });
+      try {
+        main.webContents.send('find-command', id, String(cmd || ''), payload || {});
+      } catch (e) {
+        clearTimeout(timer);
+        pendingFindCommands.delete(id);
+        resolve({ ok: false, error: e.message });
+      }
+    });
+  });
+  ipcMain.on('find-command-result', (event, id, result) => {
+    const resolve = pendingFindCommands.get(Number(id));
+    if (resolve) resolve(result || { ok: true });
+  });
 
   ipcMain.handle('release-file-lock', async (event, filePath) => {
     fileLocker.unlock(filePath);

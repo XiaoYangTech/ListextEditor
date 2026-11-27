@@ -26,6 +26,7 @@ const CLEAN_ARGS = cleanEdition ? ['--listext-clean=1'] : [];
 
 let mainWindow;
 let settingsWindow = null;
+let findWindow = null;
 
 function readPackageMeta() {
   const candidates = [
@@ -173,6 +174,7 @@ function createMainWindow() {
 
   mainWindow.on('closed', () => {
     if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close();
+    if (findWindow && !findWindow.isDestroyed()) findWindow.close();
     mainWindow = null;
   });
 
@@ -350,4 +352,32 @@ function openSettingsWindow() {
   settingsWindow.on('closed', () => { settingsWindow = null; });
 }
 
-module.exports = { createMainWindow, getMainWindow, openSettingsWindow };
+// 独立的「查找和替换」窗口：不遮挡编辑区，方便边看高亮边操作
+function openFindWindow() {
+  if (findWindow && !findWindow.isDestroyed()) {
+    findWindow.show();
+    findWindow.focus();
+    return;
+  }
+  findWindow = buildChildWindow({
+    width: 520,
+    height: 470,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    title: '查找和替换'
+  });
+  findWindow.loadFile('pages/find.html');
+  findWindow.setMenu(null);
+  findWindow.setMenuBarVisibility(false);
+  attachWindowDiagnostics(findWindow, '查找窗口');
+  findWindow.on('closed', () => {
+    findWindow = null;
+    // 关闭查找窗口时清掉主窗口里的高亮
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('find-window-closed');
+    } catch (e) { /* 主窗口已关闭，忽略 */ }
+  });
+}
+
+module.exports = { createMainWindow, getMainWindow, openSettingsWindow, openFindWindow };

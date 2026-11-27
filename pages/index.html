@@ -534,44 +534,6 @@
   </div>
 
 
-  <!-- 查找和替换（WPS 风格） -->
-  <div id="findReplaceDialog" class="dialog">
-    <div class="dialog-content" style="max-width:640px;">
-      <div class="dialog-header"><h2>查找和替换</h2><button class="dialog-close" id="findDialogCloseTop">&times;</button></div>
-      <div class="dialog-body">
-        <div class="find-tabs">
-          <button type="button" class="find-tab active" id="findTabFind" data-tab="find">查找</button>
-          <button type="button" class="find-tab" id="findTabReplace" data-tab="replace">替换</button>
-        </div>
-        <div class="form-group">
-          <label>查找内容</label>
-          <input type="text" id="findKeyword" placeholder="输入要查找的内容">
-        </div>
-        <div class="form-group">
-          <div class="find-options">
-            <span class="find-option-label">选项：</span>
-            <label class="find-check"><input type="checkbox" id="findCaseSensitive">区分大小写</label>
-            <label class="find-check"><input type="checkbox" id="findInSay" checked>朗读块</label>
-            <label class="find-check"><input type="checkbox" id="findInSection" checked>分节块</label>
-          </div>
-        </div>
-        <div class="form-group" id="findReplaceGroup">
-          <label>替换为</label>
-          <input type="text" id="findReplacement" placeholder="输入替换内容（留空表示删除）">
-        </div>
-        <div class="hint" id="findStatusText" style="min-height:18px;">找到 0 个匹配项</div>
-      </div>
-      <div class="dialog-footer">
-        <button class="btn btn-cancel" id="findDialogClose" style="margin-right:auto;">关闭</button>
-        <button class="btn btn-outline" id="findPrevBtn">上一处</button>
-        <button class="btn btn-outline" id="findNextBtn">下一处</button>
-        <button class="btn" id="findReplaceBtn">替换</button>
-        <button class="btn" id="findReplaceAllBtn">全部替换</button>
-        <button class="btn btn-primary" id="findAllBtn">查找全部</button>
-      </div>
-    </div>
-  </div>
-
   <!-- 字数统计（WPS 风格） -->
   <div id="wordCountDialog" class="dialog">
     <div class="dialog-content dialog-small" style="max-width:460px;">

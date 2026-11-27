@@ -1519,19 +1519,22 @@ class BlockRenderer {
     if (display) display.textContent = `📌 ${value}`;
   }
 
-  // 高亮所有含匹配的积木（查找全部用），若干秒后自动清除
-  highlightSearchMatches(matches, duration = 3000) {
-    this.clearSearchHighlights();
+  // 查找高亮：所有命中的积木加淡色描边，当前位置再加粗描边并滚动到可视区
+  // （独立查找窗口开着时一直保留，方便边看边改）
+  highlightFindMatches(matches, current = null) {
+    this.clearFindHighlights();
     const blocks = Array.from(new Set((matches || []).map(m => m.block)));
-    blocks.forEach(b => b.classList.add('find-highlight'));
-    this._findHighlightBlocks = blocks;
-    clearTimeout(this._findHighlightTimer);
-    this._findHighlightTimer = setTimeout(() => this.clearSearchHighlights(), duration);
+    blocks.forEach(b => b.classList.add('find-hit'));
+    this._findHitBlocks = blocks;
+    if (current?.block) {
+      current.block.classList.add('find-current');
+      this.scrollToBlockId(current.block.dataset.id);
+    }
   }
 
-  clearSearchHighlights() {
-    (this._findHighlightBlocks || []).forEach(b => b.classList.remove('find-highlight'));
-    this._findHighlightBlocks = null;
+  clearFindHighlights() {
+    (this._findHitBlocks || []).forEach(b => b.classList.remove('find-hit', 'find-current'));
+    this._findHitBlocks = null;
   }
 
   // ================= 字数统计 =================

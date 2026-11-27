@@ -1919,6 +1919,14 @@ body.toolbar-left .toolbar {
 .repeat-drop-zone:has(> .sortable-placeholder) > .empty-state { display: none; }
 .block-container:has(> .sortable-placeholder) > .empty-state { display: none; }
 
+/* ===== 查找替换：主窗口里的命中高亮 ===== */
+.block.find-hit { outline: 2px dashed #FFB300; outline-offset: 2px; }
+.block.find-current { outline: 2px solid #FF6D00; box-shadow: 0 0 0 4px rgba(255, 109, 0, .22); }
+
+/* 拖拽时占位符已出现在容器里，隐藏「拖入积木…」空提示，避免文字压在占位符/被拖积木上 */
+.repeat-drop-zone:has(> .sortable-placeholder) > .empty-state { display: none; }
+.block-container:has(> .sortable-placeholder) > .empty-state { display: none; }
+
 /* ===== 查找替换弹窗（覆盖 .form-group label / input 的默认整行样式）===== */
 #findReplaceDialog .dialog-content { width: 560px; max-width: 92vw; }
 #findReplaceDialog .dialog-body { padding: 16px 20px 20px; }
