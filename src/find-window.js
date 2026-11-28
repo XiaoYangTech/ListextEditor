@@ -32,9 +32,47 @@
   function opts() {
     return {
       caseSensitive: !!$('findCaseSensitive')?.checked,
+      distinguishWidth: !!$('findDistinguishWidth')?.checked,
+      highlight: $('findHighlight')?.checked !== false,
       say: $('findInSay')?.checked !== false,
       section: $('findInSection')?.checked !== false
     };
+  }
+
+  // ===== 结果列表（类似 WPS 的查找结果，点一下直接跳过去）=====
+  let resultItems = [];
+  let currentIndex = -1;
+
+  function renderResults(items, current) {
+    if (Array.isArray(items)) resultItems = items;
+    if (typeof current === 'number' && current > 0) currentIndex = current - 1;
+    const box = $('findResults');
+    if (!box) return;
+    if (!resultItems.length) {
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = resultItems.map((item) => {
+      const cls = item.index === currentIndex ? ' current' : '';
+      return `<div class="find-result-item${cls}" data-index="${item.index}"><span class="fr-label">${item.label || ''}</span><span class="fr-text">${escapeHtml(item.snippet || '')}</span></div>`;
+    }).join('');
+    const cur = box.querySelector('.find-result-item.current');
+    if (cur) cur.scrollIntoView({ block: 'nearest' });
+  }
+
+  function escapeHtml(text) {
+    return String(text ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  }
+
+  async function focusResult(index) {
+    lastActionAt = Date.now();
+    const keyword = ($('findKeyword')?.value || '').trim();
+    const res = await send('focus', { index, keyword, opts: opts() });
+    if (res.ok === false) return;
+    if (!res.total) return;
+    currentIndex = index;
+    renderResults(null, res.index);
+    setStatus(`第 ${res.index} / ${res.total} 处`);
   }
 
   async function send(cmd, payload = {}) {
@@ -60,6 +98,8 @@
     }
     const res = await send('search', { keyword, opts: opts() });
     if (res.ok === false) return;
+    currentIndex = -1;
+    renderResults(res.items || [], 0);
     setStatus(res.total ? `找到 ${res.total} 个匹配项` : '未找到匹配项');
   }
 
@@ -74,6 +114,7 @@
     const res = await send(dir > 0 ? 'next' : 'prev', { keyword, opts: opts() });
     if (res.ok === false) return;
     if (!res.total) { setStatus('未找到匹配项'); return; }
+    renderResults(null, res.index);
     setStatus(`第 ${res.index} / ${res.total} 处`);
   }
 
@@ -88,6 +129,8 @@
     });
     if (res.ok === false) return;
     if (!res.replaced) { setStatus(res.total ? '未替换（当前位置已变化，请重试）' : '未找到匹配项'); return; }
+    currentIndex = res.index ? res.index - 1 : -1;
+    renderResults(null, res.index || 0);
     setStatus(res.total ? `已替换 1 处，剩余 ${res.total} 个匹配项` : '已替换 1 处，没有更多匹配项');
   }
 
@@ -101,6 +144,8 @@
       opts: opts()
     });
     if (res.ok === false) return;
+    resultItems = []; currentIndex = -1;
+    renderResults([], 0);
     setStatus(res.replaced ? `已替换 ${res.replaced} 处` : '未找到匹配项');
   }
 
@@ -110,6 +155,8 @@
     const res = await send('findAll', { keyword, opts: opts() });
     if (res.ok === false) return;
     if (!res.total) { setStatus('未找到匹配项'); return; }
+    currentIndex = 0;
+    renderResults(null, 1);
     setStatus(`找到 ${res.total} 个匹配项，分布在 ${res.blocks} 个积木中（已高亮）`);
   }
 
@@ -125,8 +172,14 @@
     $('tabReplace')?.addEventListener('click', () => switchTab('replace'));
 
     $('findKeyword')?.addEventListener('input', scheduleSearch);
-    ['findCaseSensitive', 'findInSay', 'findInSection'].forEach((id) => {
+    ['findCaseSensitive', 'findDistinguishWidth', 'findInSay', 'findInSection', 'findHighlight'].forEach((id) => {
       $(id)?.addEventListener('change', scheduleSearch);
+    });
+    $('findResults')?.addEventListener('click', (e) => {
+      const item = e.target.closest('.find-result-item');
+      if (!item) return;
+      const index = Number(item.dataset.index);
+      if (Number.isFinite(index)) focusResult(index);
     });
     $('findKeyword')?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); gotoStep(1); }
@@ -147,15 +200,34 @@
     });
   }
 
+  // 切换工程标签页：清空输入、结果列表和高亮（与 WPS 一致）
+  function resetFindWindow() {
+    const kw = $('findKeyword');
+    const rp = $('findReplacement');
+    if (kw) kw.value = '';
+    if (rp) rp.value = '';
+    resultItems = [];
+    currentIndex = -1;
+    renderResults([], 0);
+    setStatus('输入查找内容后开始查找');
+    try { kw?.focus(); } catch (e) { /* 忽略 */ }
+  }
+
+  api.onFindReset?.(resetFindWindow);
+
   // 主窗口内容变化（编辑/撤销/替换）时，实时更新匹配数
   api.onFindState?.((data) => {
     if (Date.now() - lastActionAt < 800) return; // 刚点过按钮，保留按钮操作的结果文案
     const total = Number(data?.total) || 0;
+    currentIndex = data?.index ? data.index - 1 : -1;
+    if (Array.isArray(data?.items)) renderResults(data.items, 0);
     if (total) setStatus(`找到 ${total} 个匹配项${data?.index ? `（第 ${data.index} 处）` : ''}`);
-    else setStatus(document.getElementById('findKeyword')?.value.trim() ? '未找到匹配项' : '输入查找内容后开始查找');
+    else { resultItems = []; renderResults([], 0); setStatus(document.getElementById('findKeyword')?.value.trim() ? '未找到匹配项' : '输入查找内容后开始查找'); }
   });
 
   bind();
   switchTab('find');
   setTimeout(() => $('findKeyword')?.focus(), 50);
+  // 测试/调试用的就绪标记
+  window.__findwinReady = true;
 })();

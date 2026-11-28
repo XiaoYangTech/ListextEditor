@@ -245,6 +245,27 @@ class UIManager {
     window.electronAPI?.openFindWindow?.();
   }
 
+  // 查找结果列表：每条带上下文片段，供查找窗口展示与点击定位
+  _findItems(matches) {
+    return (matches || []).slice(0, 300).map((m, i) => {
+      const text = m.text || '';
+      const start = Math.max(0, m.start - 18);
+      const end = Math.min(text.length, m.end + 18);
+      let snippet = text.slice(start, end).replace(/[\r\n]+/g, ' ');
+      if (start > 0) snippet = '…' + snippet;
+      if (end < text.length) snippet += '…';
+      return { index: i, type: m.type, snippet, label: m.type === 'section' ? '分节' : '朗读' };
+    });
+  }
+
+  // 切换工程标签页时：清空高亮与查找状态，并通知查找窗口重置（与 WPS 一致）
+  resetFindWindow() {
+    this._findState = null;
+    this._findBusy = false;
+    this.app?.renderer?.clearFindHighlights?.();
+    window.electronAPI?.sendFindReset?.();
+  }
+
   // 主窗口内容变化（编辑、切换工程、撤销等）时重新算一遍匹配，并通知查找窗口更新数量
   refreshFindState() {
     if (!this._findWindowOpen) return;
@@ -263,10 +284,11 @@ class UIManager {
     state.matches = matches;
     if (state.index >= matches.length) state.index = -1;
     const current = state.index >= 0 ? matches[state.index] : null;
-    renderer.highlightFindMatches(matches, current);
+    if (opts.highlight !== false) renderer.highlightFindMatches(matches, current);
     window.electronAPI?.sendFindState?.({
       total: matches.length,
-      index: current ? state.index + 1 : 0
+      index: current ? state.index + 1 : 0,
+      items: this._findItems(matches)
     });
   }
 
@@ -312,10 +334,31 @@ class UIManager {
       case 'search': {
         collect();
         state.index = -1;
-        renderer.highlightFindMatches(state.matches, null);
-        // 有命中就滚到第一处，输入完立刻能看到高亮在哪
-        if (state.matches.length) renderer.scrollToBlockId(state.matches[0].block.dataset.id);
-        return { ok: true, total: state.matches.length, blocks: new Set(state.matches.map(m => m.block)).size };
+        if (opts.highlight !== false) {
+          renderer.highlightFindMatches(state.matches, null);
+          // 有命中就滚到第一处，输入完立刻能看到高亮在哪
+          if (state.matches.length) renderer.scrollToBlockId(state.matches[0].block.dataset.id);
+        } else {
+          renderer.clearFindHighlights();
+        }
+        return {
+          ok: true,
+          total: state.matches.length,
+          blocks: new Set(state.matches.map(m => m.block)).size,
+          items: this._findItems(state.matches)
+        };
+      }
+      case 'focus': {
+        if (!keyword && state.keyword) {
+          // 结果列表点击时可能没带关键词，沿用上次搜索的
+          return this._handleFindCommand('focus', { ...payload, keyword: state.keyword });
+        }
+        ensure();
+        if (!state.matches.length) return { ok: true, total: 0, index: 0 };
+        const idx = Math.max(0, Math.min(Number(payload.index) || 0, state.matches.length - 1));
+        state.index = idx;
+        if (opts.highlight !== false) renderer.highlightFindMatches(state.matches, state.matches[idx]);
+        return { ok: true, total: state.matches.length, index: idx + 1 };
       }
       case 'clear': {
         renderer.clearFindHighlights();
@@ -330,8 +373,7 @@ class UIManager {
         state.index = state.index < 0
           ? (dir === 1 ? 0 : state.matches.length - 1)
           : (state.index + dir + state.matches.length) % state.matches.length;
-        const match = state.matches[state.index];
-        renderer.highlightFindMatches(state.matches, match);
+        if (opts.highlight !== false) renderer.highlightFindMatches(state.matches, state.matches[state.index]);
         return { ok: true, total: state.matches.length, index: state.index + 1 };
       }
       case 'replace': {

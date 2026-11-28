@@ -603,6 +603,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sendFindCommandResult: (id, result) => ipcRenderer.send('find-command-result', id, result),
   onFindWindowClosed: (callback) => ipcRenderer.on('find-window-closed', () => callback()),
   sendFindState: (data) => ipcRenderer.send('find-state', data),
+  sendFindReset: () => ipcRenderer.send('find-reset'),
+  onFindReset: (callback) => ipcRenderer.on('find-reset', () => callback()),
   onFindState: (callback) => ipcRenderer.on('find-state', (event, data) => callback(data)),
   composeMp3: (targetPath, segments, skipWatermark, options) => ipcRenderer.invoke('compose-mp3', targetPath, segments, skipWatermark, options),
   checkFfmpeg: () => ipcRenderer.invoke('check-ffmpeg'),

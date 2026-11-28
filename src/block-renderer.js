@@ -1409,16 +1409,25 @@ class BlockRenderer {
 
   // ================= 查找替换（WPS 风格） =================
   // 返回按文档顺序排列的匹配列表：[{ block, type: 'say'|'section', text, start, end }]
+  // 全角 ASCII（！-～）折成半角、全角空格折成普通空格；长度 1:1，匹配偏移可直接复用
+  _foldFullWidth(text) {
+    return String(text || '')
+      .replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/\u3000/g, ' ');
+  }
+
   findMatches(keyword, opts = {}) {
     const q = String(keyword ?? '');
     if (!q) return [];
     const caseSensitive = opts.caseSensitive === true;
     const inSay = opts.say !== false;
     const inSection = opts.section !== false;
-    const needle = caseSensitive ? q : q.toLowerCase();
+    // 不勾「区分全/半角」时把全角折半角再比较（默认不区分）
+    const fold = (s) => (opts.distinguishWidth === true ? String(s ?? '') : this._foldFullWidth(s));
+    const needle = caseSensitive ? fold(q) : fold(q).toLowerCase();
     const out = [];
     const collect = (block, type, text) => {
-      const hay = caseSensitive ? text : text.toLowerCase();
+      const hay = caseSensitive ? fold(text) : fold(text).toLowerCase();
       let from = 0;
       while (from <= hay.length) {
         const idx = hay.indexOf(needle, from);

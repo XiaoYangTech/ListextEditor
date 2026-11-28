@@ -365,8 +365,8 @@ function openFindWindow() {
   }
   findWindow = buildChildWindow({
     width: 520,
-    height: 470,
-    resizable: false,
+    height: 600,
+    resizable: true,
     minimizable: false,
     maximizable: false,
     title: '查找和替换'

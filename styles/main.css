@@ -1936,8 +1936,11 @@ body.toolbar-left .toolbar {
   word-break: break-word;
   background: transparent;
 }
-.find-mark { background: #FFE082; color: transparent; border-radius: 2px; }
+.find-mark { background: #FFE082; border-radius: 2px; }
 .find-mark-current { background: #FFC107; box-shadow: 0 0 0 1px #FF8F00 inset; }
+/* 朗读块是透明文字叠层：文字本身透明，只露出背景色 */
+.say-find-layer .find-mark,
+.say-find-layer .find-mark-current { color: transparent; }
 
 /* 拖拽时占位符已出现在容器里，隐藏「拖入积木…」空提示，避免文字压在占位符/被拖积木上 */
 .repeat-drop-zone:has(> .sortable-placeholder) > .empty-state { display: none; }

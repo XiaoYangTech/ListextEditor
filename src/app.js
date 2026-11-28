@@ -743,7 +743,8 @@ class ListextEditor {
       this.codeEditor.refreshView();
     }
     this.uiManager?.updateWordCount?.();
-    this.uiManager?.refreshFindState?.();
+    // 切换标签页/打开另一个工程：查找窗口按 WPS 习惯重置
+    this.uiManager?.resetFindWindow?.();
   }
 
   showUnsavedDialog(title) { return this.uiManager.showUnsavedDialog(title); }

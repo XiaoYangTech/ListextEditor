@@ -766,6 +766,11 @@ function registerIpcHandlers() {
     const win = getFindWindow();
     if (win) win.webContents.send('find-state', data || {});
   });
+  // 切换工程标签页：让查找窗口重置（与 WPS 行为一致）
+  ipcMain.on('find-reset', () => {
+    const win = getFindWindow();
+    if (win) win.webContents.send('find-reset');
+  });
 
   ipcMain.handle('release-file-lock', async (event, filePath) => {
     fileLocker.unlock(filePath);
