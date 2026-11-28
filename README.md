@@ -128,6 +128,10 @@ npm run build:all          # 全平台串行构建
 
 本工具面向教学与听力材料制作场景，建议在受控环境中使用并定期备份项目文件。本工具使用了国内可访问的合法 AI 模型，用户使用本工具制作的任何内容与本项目无关，不代表本项目及相关合作者立场。项目中提供的素材文件系网络搜集制作，禁止用于商业化场景，如有侵权请联系删除。
 
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=XiaoYangTech/ListextEditor&type=Date)](https://star-history.com/#XiaoYangTech/ListextEditor&Date)
+
 ## 贡献名单
 
 感谢以下人员的贡献：
