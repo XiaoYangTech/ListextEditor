@@ -41,7 +41,6 @@
     .find-input { width: 100%; box-sizing: border-box; padding: 8px 10px; font-size: 13px; border: 1px solid var(--md-divider, #e0e0e0); border-radius: 4px; margin-bottom: 12px; outline: none; }
     .find-input:focus { border-color: var(--md-primary, #1976d2); }
     .find-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; font-size: 13px; }
-    .find-options .find-opt-label { color: var(--md-on-surface-variant, #666); }
     .find-options label { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; font-weight: 400; white-space: nowrap; }
     .find-options input[type="checkbox"] { width: 15px; height: 15px; margin: 0; padding: 0; }
     .find-status { min-height: 20px; font-size: 12px; color: var(--md-on-surface-variant, #666); margin: 4px 0 10px; }
@@ -107,7 +106,6 @@
   <input id="findKeyword" class="find-input" type="text" placeholder="输入要查找的内容" autocomplete="off">
 
   <div class="find-options">
-    <span class="find-opt-label">选项：</span>
     <label><input type="checkbox" id="findCaseSensitive">区分大小写</label>
     <label><input type="checkbox" id="findDistinguishWidth">区分全/半角</label>
     <label><input type="checkbox" id="findInSay" checked>朗读块</label>

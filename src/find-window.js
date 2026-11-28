@@ -167,8 +167,9 @@
     $('tabFind')?.classList.toggle('active', !isReplace);
     $('tabReplace')?.classList.toggle('active', isReplace);
     // 「查找」页签下只留查找相关控件，替换输入框与按钮都隐藏
+    // CSS 里默认是 display:none，这里要显式改 block 才能显示
     const group = $('findReplaceGroup');
-    if (group) group.style.display = isReplace ? '' : 'none';
+    if (group) group.style.display = isReplace ? 'block' : 'none';
     for (const id of ['btnFindReplace', 'btnFindReplaceAll']) {
       const btn = $(id);
       if (btn) btn.style.display = isReplace ? '' : 'none';
