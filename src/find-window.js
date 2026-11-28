@@ -162,9 +162,17 @@
 
   function switchTab(tab) {
     state.tab = tab === 'replace' ? 'replace' : 'find';
-    document.body.classList.toggle('replace-mode', state.tab === 'replace');
-    $('tabFind')?.classList.toggle('active', state.tab === 'find');
-    $('tabReplace')?.classList.toggle('active', state.tab === 'replace');
+    const isReplace = state.tab === 'replace';
+    document.body.classList.toggle('replace-mode', isReplace);
+    $('tabFind')?.classList.toggle('active', !isReplace);
+    $('tabReplace')?.classList.toggle('active', isReplace);
+    // 「查找」页签下只留查找相关控件，替换输入框与按钮都隐藏
+    const group = $('findReplaceGroup');
+    if (group) group.style.display = isReplace ? '' : 'none';
+    for (const id of ['btnFindReplace', 'btnFindReplaceAll']) {
+      const btn = $(id);
+      if (btn) btn.style.display = isReplace ? '' : 'none';
+    }
   }
 
   function bind() {
