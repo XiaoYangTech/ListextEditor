@@ -22,9 +22,13 @@
  * 付费与用户体系（登录、设备令牌、权益、导出配额）已随免费运营模式整体移除。
  */
 
-const { ipcMain, net } = require('electron');
+const { ipcMain, net, app } = require('electron');
 const os = require('os');
 const { API_BASE_URL } = require('../listext-constants');
+const { collectDeviceIds } = require('./device-id');
+
+// 只打一条成功日志，避免每 8 分钟刷屏
+let pingLogged = false;
 
 class ApiClient {
   constructor() {
@@ -72,7 +76,9 @@ class ApiClient {
     return result?.data || result;
   }
 
-  // 匿名设备上报：人数统计的唯一数据源，只有随机设备标识 + 系统信息，不含任何账号信息
+  // 匿名设备上报：人数统计的唯一数据源。
+  // 标识三层（与亿方智云文档 1.1/1.2 一致）：machine_code（SMBIOS 主锚点）> disk_code（系统盘副锚点）> device_key（安装级随机，兜底）。
+  // 采集不到锚点就不发该字段，绝不编随机值；只有设备标识与系统信息，不含账号与个人信息。
   async reportAnonymousPing() {
     let deviceKey = '';
     try {
@@ -82,18 +88,46 @@ class ApiClient {
       return null;
     }
     if (!deviceKey) return null;
+
+    const ids = await collectDeviceIds().catch(() => ({ machine_code: '', disk_code: '' }));
+    const osLabel = (() => {
+      try {
+        if (process.platform === 'win32') {
+          const release = os.release();
+          const build = Number(String(release).split('.')[2] || 0);
+          return `${build >= 22000 ? 'Windows 11' : 'Windows 10'} (${release})`.slice(0, 80);
+        }
+        if (process.platform === 'darwin') return `macOS ${os.release()}`.slice(0, 80);
+        return `Linux ${os.release()}`.slice(0, 80);
+      } catch {
+        return '';
+      }
+    })();
+
+    const payload = {
+      device_key: deviceKey,
+      os: osLabel,
+      device_name: String(os.hostname() || '').slice(0, 80),
+      app_version: `v${app.getVersion()}`
+    };
+    if (ids.machine_code) payload.machine_code = ids.machine_code;
+    if (ids.disk_code) payload.disk_code = ids.disk_code;
+
     const url = `${this.appBaseUrl}/api.php?route=client_ping`;
     try {
       const response = await net.fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body: JSON.stringify({
-          device_key: deviceKey,
-          os: `${process.platform} ${os.release()} ${process.arch}`,
-          device_name: os.hostname()
-        })
+        body: JSON.stringify(payload)
       });
-      return await response.json();
+      const result = await response.json();
+      // 首次成功上报记一条摘要（不打印设备标识本身），方便排查锚点是否采到
+      if (!pingLogged && result?.ok !== false) {
+        pingLogged = true;
+        const anchors = [ids.machine_code && 'machine_code', ids.disk_code && 'disk_code'].filter(Boolean).join('+') || '仅 device_key';
+        console.log('[匿名上报] 成功，锚点:', anchors, '版本:', payload.app_version);
+      }
+      return result;
     } catch (e) {
       // 上报失败不影响任何功能，仅记日志
       console.warn('[匿名上报] 失败:', e?.cause?.code || e?.code || '', e.message);
