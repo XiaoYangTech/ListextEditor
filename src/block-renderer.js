@@ -651,6 +651,7 @@ class BlockRenderer {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', 'multi');
         if (this.multiGroupEl) {
+          this.multiGroupEl.style.opacity = '0.75';
           e.dataTransfer.setDragImage(this.multiGroupEl, 50, 25);
         }
         this.draggingMultiBlocks.forEach(b => b.classList.add('dragging'));
@@ -659,7 +660,9 @@ class BlockRenderer {
         this.draggingBlock = block;
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', block.dataset.id);
+        this._suppressNativeDragImage(e.dataTransfer);
         block.classList.add('dragging');
+        this._showHomeSheet(block);
         if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       }
     });
@@ -684,13 +687,15 @@ class BlockRenderer {
       if (!placement) return;
       e.preventDefault();
       e.stopPropagation();
-      // 落点就是原位（只是把积木拎起来看看）→ 不画占位框
+      // 落点就是原位（只是把积木拎起来看看）→ 只显示贴在积木后面的占位纸
       if (this._isNoopPlacement(placement)) {
         this._currentPlacement = null;
         this.clearPlaceholder();
+        this._showHomeSheet(block);
         this.handleDragAutoScroll(this.container, e.clientY);
         return;
       }
+      this._hideHomeSheet();
       if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       const insertBefore = placement.before ? placement.referenceBlock : placement.referenceBlock.nextSibling;
       if (insertBefore) placement.container.insertBefore(this.placeholderEl, insertBefore);
@@ -754,6 +759,8 @@ class BlockRenderer {
     if (referenceBlock && moves.includes(referenceBlock)) return true;
     // 插在被拖积木紧挨着的前一个积木之后 → 还是原位
     if (!before && referenceBlock && skipPlaceholder(referenceBlock.nextElementSibling) === first) return true;
+    // 插在被拖积木紧挨着的后一个积木之前 → 还是原位
+    if (before && referenceBlock && skipPlaceholder(first.nextElementSibling) === referenceBlock) return true;
     // 追加到末尾，而被拖积木本来就是最后一个 → 还是原位
     if (!before && !referenceBlock && skipPlaceholder(first.nextElementSibling) === null) return true;
     return false;
@@ -1341,9 +1348,11 @@ class BlockRenderer {
       if (isNoop) {
         this._currentPlacement = null;
         this.clearPlaceholder();
+        this._showHomeSheet(dragBlocks[0]);
         this.handleDragAutoScroll(container, e.clientY);
         return;
       }
+      this._hideHomeSheet();
       if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       if (insertBefore) {
         if (this.placeholderEl.parentElement !== container || this.placeholderEl.nextSibling !== insertBefore) {
@@ -1441,9 +1450,60 @@ class BlockRenderer {
     return el;
   }
 
+  // 「原位占位纸」：贴在正在拖动的积木几何位置后面，不参与排版。
+  // 用户把积木拎起来但没打算移动时，看到的就是这张纸的边缘，而不会多出一个空槽。
+  _positionHomeSheet(block) {
+    if (!block || !this._homeSheet) return;
+    const host = block.parentElement;
+    if (!host) return;
+    if (this._homeSheet.parentElement !== host) host.appendChild(this._homeSheet);
+    const hostRect = host.getBoundingClientRect();
+    const r = block.getBoundingClientRect();
+    // 比积木略大一圈，露出来的虚线边就是「压在下面那张纸」的轮廓
+    const PAD = 6;
+    this._homeSheet.style.left = (r.left - hostRect.left - PAD + host.scrollLeft) + 'px';
+    this._homeSheet.style.top = (r.top - hostRect.top - PAD + host.scrollTop) + 'px';
+    this._homeSheet.style.width = (r.width + PAD * 2) + 'px';
+    this._homeSheet.style.height = (r.height + PAD * 2) + 'px';
+  }
+
+  // 关掉浏览器原生拖影：它是一张跟着鼠标的积木快照，会盖住下面的积木，
+  // 让人以为「可以把积木摞到别人头上」。拖动反馈改由占位纸 + 落点槽位承担。
+  _suppressNativeDragImage(dataTransfer) {
+    if (!dataTransfer) return;
+    try {
+      // 必须用「已挂在文档里」的透明元素：data URI 图片在调用时往往还没解码完，
+      // 宽高为 0，Chromium 会退回默认拖影，等于没关掉。
+      if (!this._blankDragImage) {
+        const el = document.createElement('div');
+        el.className = 'drag-blank-image';
+        document.body.appendChild(el);
+        this._blankDragImage = el;
+      }
+      dataTransfer.setDragImage(this._blankDragImage, 0, 0);
+    } catch (e) { /* 不支持就算了 */ }
+  }
+
+  _showHomeSheet(block) {
+    const target = block || (this.draggingMultiBlocks && this.draggingMultiBlocks[0]) || this.draggingBlock;
+    if (!target) return;
+    if (!this._homeSheet) {
+      this._homeSheet = document.createElement('div');
+      this._homeSheet.className = 'drag-home-sheet';
+    }
+    this._positionHomeSheet(target);
+    this._homeSheet.style.display = '';
+  }
+
+  _hideHomeSheet() {
+    if (this._homeSheet && this._homeSheet.parentElement) this._homeSheet.parentElement.removeChild(this._homeSheet);
+    this._homeSheet = null;
+  }
+
   // 清理拖拽残留：占位符 / dragging 样式 / 重复块空提示
   _cleanupDragLeftovers() {
     this.clearPlaceholder();
+    this._hideHomeSheet();
     this.stopDragAutoScroll();
     this.container?.querySelectorAll('.block.dragging').forEach(b => b.classList.remove('dragging'));
     if (this.multiGroupEl) {
@@ -1988,14 +2048,16 @@ class BlockRenderer {
   _updatePointerPlacement(x, y) {
     const placement = this._findPointerPlacement(x, y);
     if (placement && this._isNoopPlacement(placement)) {
-      // 只是拎起来看看，没打算移动 → 不显示占位框
+      // 只是拎起来看看，没打算移动 → 只显示贴在积木后面的占位纸
       this._currentPlacement = null;
       this.clearPlaceholder();
+      this._showHomeSheet();
       this.handleDragAutoScroll(this.container, y);
       return;
     }
     this._currentPlacement = placement;
     if (!placement) { this.clearPlaceholder(); return; }
+    this._hideHomeSheet();
     const { container, referenceBlock, before } = placement;
     if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
     if (referenceBlock) {
