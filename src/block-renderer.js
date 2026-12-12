@@ -648,23 +648,18 @@ class BlockRenderer {
       }
       if (this.selectedBlocks.size > 1 && this.selectedBlocks.has(block)) {
         this.draggingMultiBlocks = this.getSelectedBlocksOrdered();
-        this._captureDragGrab(this.draggingMultiBlocks[0], e.clientY);
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', 'multi');
         if (this.multiGroupEl) {
-          this.multiGroupEl.style.opacity = '0.75';
           e.dataTransfer.setDragImage(this.multiGroupEl, 50, 25);
         }
         this.draggingMultiBlocks.forEach(b => b.classList.add('dragging'));
         if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       } else {
         this.draggingBlock = block;
-        this._captureDragGrab(block, e.clientY);
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', block.dataset.id);
-        this._suppressNativeDragImage(e.dataTransfer);
         block.classList.add('dragging');
-        this._showHomeSheet(block);
         if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       }
     });
@@ -689,17 +684,6 @@ class BlockRenderer {
       if (!placement) return;
       e.preventDefault();
       e.stopPropagation();
-      // 落点就是原位（只是把积木拎起来看看）→ 只显示贴在积木后面的占位纸
-      if (this._isNoopPlacement(placement)) {
-        this._currentPlacement = null;
-        this.clearPlaceholder();
-        this._clearDropTargetHighlight();
-        this._showHomeSheet(block);
-        this.handleDragAutoScroll(this.container, e.clientY);
-        return;
-      }
-      this._hideHomeSheet();
-      this._setDropTargetHighlight(placement.referenceBlock);
       if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       const insertBefore = placement.before ? placement.referenceBlock : placement.referenceBlock.nextSibling;
       if (insertBefore) placement.container.insertBefore(this.placeholderEl, insertBefore);
@@ -712,12 +696,6 @@ class BlockRenderer {
       if (!placement) return;
       const dragBlocks = this.draggingMultiBlocks || (this.draggingBlock ? [this.draggingBlock] : []);
       if (!dragBlocks.length) return;
-      if (this._isNoopPlacement(placement)) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.stopDragAutoScroll();
-        return;
-      }
       e.preventDefault();
       e.stopPropagation();
       this.stopDragAutoScroll();
@@ -745,63 +723,14 @@ class BlockRenderer {
     });
   }
 
-  // 落点等于被拖积木自己所在的位置 = 原地不动。
-  // 这种情况不该显示占位框（用户只是把积木拎起来看看，不该凭空多出一个空槽）。
-  _isNoopPlacement(placement) {
-    if (!placement || !placement.container) return false;
-    const moves = this.draggingMultiBlocks || (this.draggingBlock ? [this.draggingBlock] : []);
-    if (!moves.length) return false;
-    const { container, referenceBlock, before } = placement;
-    const first = moves[0];
-    if (!first || first.parentElement !== container) return false;
-    const skipPlaceholder = (node) => {
-      let n = node;
-      while (n && n.nodeType === 1 && n.classList && n.classList.contains('sortable-placeholder')) n = n.nextElementSibling;
-      return n;
-    };
-    // 参照物就是被拖的积木：插到它前面/后面都等于没动
-    if (referenceBlock && moves.includes(referenceBlock)) return true;
-    // 插在被拖积木紧挨着的前一个积木之后 → 还是原位
-    if (!before && referenceBlock && skipPlaceholder(referenceBlock.nextElementSibling) === first) return true;
-    // 插在被拖积木紧挨着的后一个积木之前 → 还是原位
-    if (before && referenceBlock && skipPlaceholder(first.nextElementSibling) === referenceBlock) return true;
-    // 追加到末尾，而被拖积木本来就是最后一个 → 还是原位
-    if (!before && !referenceBlock && skipPlaceholder(first.nextElementSibling) === null) return true;
-    return false;
-  }
-
-  // 占位符自己会占高度：它插在某个积木前面时，那块积木会被顶下去。
-  // 计算落点必须用「没有占位符时」的位置，否则每次判定都基于被顶过的新位置，
-  // 占位符就会在两块积木之间反复跳（用户看到的就是虚空框忽上忽下）。
-  _placeholderShiftFor(el) {
-    const ph = this.placeholderEl;
-    if (!ph || !el || ph === el) return 0;
-    if (ph.parentElement !== el.parentElement) return 0;
-    const following = (ph.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    if (!following) return 0;
-    const style = getComputedStyle(ph);
-    return ph.offsetHeight + (parseFloat(style.marginBottom) || 0);
-  }
-
-  getDropPlacementForBlock(targetBlock, pointerY) {
-    const clientY = this._decisionY(pointerY);
+  getDropPlacementForBlock(targetBlock, clientY) {
     const dragBlocks = this.draggingMultiBlocks || (this.draggingBlock ? [this.draggingBlock] : []);
     if (!targetBlock) return null;
     // 从顶部工具条拖入是「新建」，此时没有正在拖动的积木（dragBlocks 为空），
     // 不能直接判空返回，否则拖到已有积木或重复块上永远算不出落点。
     if (dragBlocks.length) {
-      // 悬停在被拖动的积木自身上 = 原地不动。这里返回它自己的「原位置」，
-      // 让占位符跟着挪过去；以前直接 return null，占位符会留在上一次算出的位置，
-      // 看起来就是「虚空框莫名跑到另一个积木的上方/下方」。
-      const self = dragBlocks.find(b => b === targetBlock || b.contains(targetBlock));
-      if (self) {
-        const host = self.parentElement;
-        if (!host) return null;
-        const anchor = dragBlocks.includes(targetBlock) ? targetBlock : self;
-        // 拖着的积木自己的位置 = 原地不动。占位框统一停在它下面（底面），
-        // 不再按“上半/下半”翻转，否则占位框会在它上方和下方来回跳。
-        return { container: host, referenceBlock: anchor, before: false };
-      }
+      if (dragBlocks.includes(targetBlock)) return null;
+      if (dragBlocks.some(b => b.contains(targetBlock))) return null;
     }
 
     // 目标是重复块本身时：指针落在它下面的「重复体内容区」里，应当插进重复体内部，
@@ -809,15 +738,12 @@ class BlockRenderer {
     if (targetBlock.dataset.tagName === 'repeat') {
       const zone = targetBlock.querySelector(':scope > .block-content.repeat-drop-zone');
       const zr = zone?.getBoundingClientRect();
-      // 占位符插在重复块前面时会把整块顶下去，这里换算成「没有占位符时」的位置再判断
-      const zoneShift = this._placeholderShiftFor(targetBlock);
       // 只有指针确实落在重复体内容区的纵向范围内才算「插进重复体」，落在下方/上方仍按块外处理
-      if (zone && zr && clientY >= zr.top - zoneShift && clientY <= zr.bottom - zoneShift) {
+      if (zone && zr && clientY >= zr.top && clientY <= zr.bottom) {
         const children = Array.from(zone.querySelectorAll(':scope > .block'));
         for (const child of children) {
           const r = child.getBoundingClientRect();
-          const mid = r.top - this._placeholderShiftFor(child) + r.height / 2;
-          if (clientY < mid) return { container: zone, referenceBlock: child, before: true };
+          if (clientY < r.top + r.height / 2) return { container: zone, referenceBlock: child, before: true };
         }
         return { container: zone, referenceBlock: children[children.length - 1] || null, before: false };
       }
@@ -835,12 +761,11 @@ class BlockRenderer {
     }
 
     const rect = referenceBlock.getBoundingClientRect();
-    const stableTop = rect.top - this._placeholderShiftFor(referenceBlock);
-    // 参照物是正在拖动的积木：一律按原地不动处理，占位框停在它下面
-    if (dragBlocks.includes(referenceBlock)) {
-      return { container, referenceBlock, before: false };
-    }
-    return { container, referenceBlock, before: clientY < stableTop + rect.height / 2 };
+    return {
+      container,
+      referenceBlock,
+      before: clientY < rect.top + rect.height / 2
+    };
   }
 
   ensureMoveOutButton(block) {
@@ -1322,45 +1247,14 @@ class BlockRenderer {
       e.preventDefault();
       e.stopPropagation();
       const children = Array.from(container.querySelectorAll(':scope > .block'));
-      const decisionY = this._decisionY(e.clientY);
       let insertBefore = null;
       for (const child of children) {
         const rect = child.getBoundingClientRect();
-        const mid = rect.top - this._placeholderShiftFor(child) + rect.height / 2;
-        if (decisionY < mid) {
+        if (e.clientY < rect.top + rect.height / 2) {
           insertBefore = child;
           break;
         }
       }
-      // 参照物是正在拖动的积木：一律放到它后面（占位框停在它底面）
-      if (insertBefore && dragBlocks.includes(insertBefore)) {
-        insertBefore = insertBefore.nextSibling;
-        while (insertBefore && insertBefore.nodeType === 1 && insertBefore.classList?.contains('sortable-placeholder')) {
-          insertBefore = insertBefore.nextSibling;
-        }
-      }
-      // 落点就是原位（只是把积木拎起来看看）→ 不画占位框
-      const firstMove = dragBlocks[0];
-      const skipPh = (node) => {
-        let n = node;
-        while (n && n.nodeType === 1 && n.classList && n.classList.contains('sortable-placeholder')) n = n.nextElementSibling;
-        return n;
-      };
-      const isNoop = firstMove && firstMove.parentElement === container && (
-        insertBefore === firstMove ||
-        skipPh(firstMove.nextElementSibling) === insertBefore ||
-        (!insertBefore && skipPh(firstMove.nextElementSibling) === null)
-      );
-      if (isNoop) {
-        this._currentPlacement = null;
-        this.clearPlaceholder();
-        this._clearDropTargetHighlight();
-        this._showHomeSheet(dragBlocks[0]);
-        this.handleDragAutoScroll(container, e.clientY);
-        return;
-      }
-      this._hideHomeSheet();
-      this._setDropTargetHighlight(insertBefore ? insertBefore.previousElementSibling : container.lastElementChild);
       if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       if (insertBefore) {
         if (this.placeholderEl.parentElement !== container || this.placeholderEl.nextSibling !== insertBefore) {
@@ -1458,93 +1352,9 @@ class BlockRenderer {
     return el;
   }
 
-  // 「原位占位纸」：贴在正在拖动的积木几何位置后面，不参与排版。
-  // 用户把积木拎起来但没打算移动时，看到的就是这张纸的边缘，而不会多出一个空槽。
-  _positionHomeSheet(block) {
-    if (!block || !this._homeSheet) return;
-    const host = block.parentElement;
-    if (!host) return;
-    if (this._homeSheet.parentElement !== host) host.appendChild(this._homeSheet);
-    const hostRect = host.getBoundingClientRect();
-    const r = block.getBoundingClientRect();
-    // 比积木略大一圈，露出来的虚线边就是「压在下面那张纸」的轮廓
-    const PAD = 6;
-    this._homeSheet.style.left = (r.left - hostRect.left - PAD + host.scrollLeft) + 'px';
-    this._homeSheet.style.top = (r.top - hostRect.top - PAD + host.scrollTop) + 'px';
-    this._homeSheet.style.width = (r.width + PAD * 2) + 'px';
-    this._homeSheet.style.height = (r.height + PAD * 2) + 'px';
-  }
-
-  // 关掉浏览器原生拖影：它是一张跟着鼠标的积木快照，会盖住下面的积木，
-  // 让人以为「可以把积木摞到别人头上」。拖动反馈改由占位纸 + 落点槽位承担。
-  // 记录「抓在积木的哪个位置」：拖动时用它还原出这块积木的虚拟位置，
-  // 落点判断改用「虚拟积木的中心」，于是「把它盖到下一块身上」就等于交换。
-  _captureDragGrab(block, clientY) {
-    if (!block) return;
-    const r = block.getBoundingClientRect();
-    let grabY = Number(clientY);
-    // 拿不到有效坐标（合成事件 / 异常值）就按「抓在积木中线」处理
-    if (!Number.isFinite(grabY) || grabY < r.top || grabY > r.bottom) grabY = r.top + r.height / 2;
-    this._dragGrab = { offsetY: grabY - r.top, height: r.height };
-  }
-
-  // 落点判断用的 Y：拖动积木时用它的虚拟中心，其它情况（从工具条新建）用指针本身
-  _decisionY(clientY) {
-    const g = this._dragGrab;
-    if (!g) return clientY;
-    return clientY - g.offsetY + g.height / 2;
-  }
-
-  _suppressNativeDragImage(dataTransfer) {
-    if (!dataTransfer) return;
-    try {
-      // 必须用「已挂在文档里」的透明元素：data URI 图片在调用时往往还没解码完，
-      // 宽高为 0，Chromium 会退回默认拖影，等于没关掉。
-      if (!this._blankDragImage) {
-        const el = document.createElement('div');
-        el.className = 'drag-blank-image';
-        document.body.appendChild(el);
-        this._blankDragImage = el;
-      }
-      dataTransfer.setDragImage(this._blankDragImage, 0, 0);
-    } catch (e) { /* 不支持就算了 */ }
-  }
-
-  // 高亮「会被换下去」的那块积木，让用户知道松手后谁跟谁换位
-  _setDropTargetHighlight(block) {
-    if (this._dropTargetBlock === block) return;
-    if (this._dropTargetBlock) this._dropTargetBlock.classList.remove('drop-target');
-    this._dropTargetBlock = block || null;
-    if (this._dropTargetBlock) this._dropTargetBlock.classList.add('drop-target');
-  }
-
-  _clearDropTargetHighlight() {
-    if (this._dropTargetBlock) this._dropTargetBlock.classList.remove('drop-target');
-    this._dropTargetBlock = null;
-  }
-
-  _showHomeSheet(block) {
-    const target = block || (this.draggingMultiBlocks && this.draggingMultiBlocks[0]) || this.draggingBlock;
-    if (!target) return;
-    if (!this._homeSheet) {
-      this._homeSheet = document.createElement('div');
-      this._homeSheet.className = 'drag-home-sheet';
-    }
-    this._positionHomeSheet(target);
-    this._homeSheet.style.display = '';
-  }
-
-  _hideHomeSheet() {
-    if (this._homeSheet && this._homeSheet.parentElement) this._homeSheet.parentElement.removeChild(this._homeSheet);
-    this._homeSheet = null;
-  }
-
   // 清理拖拽残留：占位符 / dragging 样式 / 重复块空提示
   _cleanupDragLeftovers() {
     this.clearPlaceholder();
-    this._hideHomeSheet();
-    this._clearDropTargetHighlight();
-    this._dragGrab = null;
     this.stopDragAutoScroll();
     this.container?.querySelectorAll('.block.dragging').forEach(b => b.classList.remove('dragging'));
     if (this.multiGroupEl) {
@@ -2050,9 +1860,6 @@ class BlockRenderer {
   }
 
   _beginPointerDragVisuals(d) {
-    if (d.moves.length && d.startY !== undefined) {
-      this._captureDragGrab(d.moves[0], d.startY);
-    }
     if (d.moves.length) {
       this.draggingBlock = d.isMulti ? null : d.block;
       this.draggingMultiBlocks = d.isMulti ? d.moves : null;
@@ -2089,21 +1896,10 @@ class BlockRenderer {
     d.ghost.style.top = y - 18 + 'px';
   }
 
-  _updatePointerPlacement(x, pointerY) {
-    const placement = this._findPointerPlacement(x, pointerY);
-    if (placement && this._isNoopPlacement(placement)) {
-      // 只是拎起来看看，没打算移动 → 只显示贴在积木后面的占位纸
-      this._currentPlacement = null;
-      this.clearPlaceholder();
-      this._clearDropTargetHighlight();
-      this._showHomeSheet();
-      this.handleDragAutoScroll(this.container, pointerY);
-      return;
-    }
+  _updatePointerPlacement(x, y) {
+    const placement = this._findPointerPlacement(x, y);
     this._currentPlacement = placement;
     if (!placement) { this.clearPlaceholder(); return; }
-    this._hideHomeSheet();
-    this._setDropTargetHighlight(placement.referenceBlock);
     const { container, referenceBlock, before } = placement;
     if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
     if (referenceBlock) {
@@ -2114,18 +1910,11 @@ class BlockRenderer {
     this.handleDragAutoScroll(this.container, y);
   }
 
-  _findPointerPlacement(x, pointerY) {
-    const y = this._decisionY(pointerY);
-    const el = document.elementFromPoint(x, pointerY);
+  _findPointerPlacement(x, y) {
+    const el = document.elementFromPoint(x, y);
     if (!el) return null;
     const moves = this._ptr?.moves || [];
-    // 拖到自己身上 = 原地不动：占位符停在自己下面，别留旧位置
-    const selfHit = moves.find(b => b === el || b.contains(el));
-    if (selfHit) {
-      const host = selfHit.parentElement;
-      if (!host) return null;
-      return { container: host, referenceBlock: selfHit, before: false };
-    }
+    if (moves.some(b => b === el || b.contains(el))) return null;
     const targetBlock = el.closest('.block');
     if (targetBlock) {
       // 只拒绝「拖到自身或自己的子孙里」；拖到自己所在的祖先（如从重复体里往外拖）要允许
@@ -2140,12 +1929,7 @@ class BlockRenderer {
     const children = Array.from(container.querySelectorAll(':scope > .block'));
     for (const child of children) {
       const r = child.getBoundingClientRect();
-      const stableTop = r.top - this._placeholderShiftFor(child);
-      if (y < stableTop + r.height / 2) {
-        // 参照物是正在拖动的积木：一律放它后面（占位框停在它底面）
-        if (moves.includes(child)) return { container, referenceBlock: child, before: false };
-        return { container, referenceBlock: child, before: true };
-      }
+      if (y < r.top + r.height / 2) return { container, referenceBlock: child, before: true };
     }
     return { container, referenceBlock: children[children.length - 1] || null, before: false };
   }

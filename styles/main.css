@@ -305,8 +305,6 @@ body.toolbar-left .toolbar {
   overflow-y: auto;
   padding: 16px;
   background: var(--md-background);
-  /* 「原位占位纸」用绝对定位贴在积木后面，需要容器作为定位参考 */
-  position: relative;
 }
 
 .empty-state {
@@ -613,47 +611,6 @@ body.toolbar-left .toolbar {
 
 .block-multi-group:active {
   cursor: grabbing;
-}
-
-/* 拖动中的积木：轻微变淡，给出「被拎起来」的反馈。
-   真正要移动时才出现的虚线槽位由 .sortable-placeholder 负责。 */
-.block.dragging {
-  /* 原位置上的积木压淡：表示它正被「拎着」，但不再画出跟手的实体影子 */
-  opacity: 0.45;
-  cursor: grabbing;
-  position: relative;
-  z-index: 2;
-}
-
-/* 用来关掉浏览器原生拖影的透明元素（1x1，完全透明，不做交互） */
-.drag-blank-image {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-  z-index: -1;
-}
-
-/* 拖动中「即将被换下去」的那块积木 */
-.block.drop-target {
-  outline: 2px dashed var(--md-primary);
-  outline-offset: 2px;
-}
-
-/* 拖动时垫在被拖积木几何位置后面的那张「占位纸」：
-   绝对定位、不参与排版，所以不会把别的积木推下去，也就不会出现多余的凹槽。
-   只有真正会落到别处时，才改用会撑开高度的 .sortable-placeholder。 */
-.drag-home-sheet {
-  position: absolute;
-  z-index: 1;
-  border: 2px dashed var(--md-primary);
-  border-radius: 8px;
-  background: rgba(25, 118, 210, 0.10);
-  box-sizing: border-box;
-  pointer-events: none;
 }
 
 .block-multi-group.dragging {
@@ -1128,18 +1085,12 @@ body.toolbar-left .toolbar {
   background: var(--md-divider);
 }
 
-/* 插入位置提示：真正占住一个积木的高度，插到哪里就把后面的积木推开，
-   视觉上就是「当前积木下面空出一个槽位」。
-   这里关掉 pointer-events，避免它自己挡住 elementFromPoint，导致落点判断漂移；
-   落点计算时会把它撑开的高度扣掉（见 block-renderer 的 _placeholderShiftFor）。 */
 .sortable-placeholder {
   height: 60px;
-  margin-bottom: 12px;
-  background: rgba(25, 118, 210, 0.10);
+  background: rgba(25, 118, 210, 0.1);
   border: 2px dashed var(--md-primary);
   border-radius: 8px;
-  box-sizing: border-box;
-  pointer-events: none;
+  margin-bottom: 12px;
 }
 
 
