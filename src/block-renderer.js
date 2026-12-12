@@ -723,14 +723,37 @@ class BlockRenderer {
     });
   }
 
+  // 占位符自己会占高度：它插在某个积木前面时，那块积木会被顶下去。
+  // 计算落点必须用「没有占位符时」的位置，否则每次判定都基于被顶过的新位置，
+  // 占位符就会在两块积木之间反复跳（用户看到的就是虚空框忽上忽下）。
+  _placeholderShiftFor(el) {
+    const ph = this.placeholderEl;
+    if (!ph || !el || ph === el) return 0;
+    if (ph.parentElement !== el.parentElement) return 0;
+    const following = (ph.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    if (!following) return 0;
+    const style = getComputedStyle(ph);
+    return ph.offsetHeight + (parseFloat(style.marginBottom) || 0);
+  }
+
   getDropPlacementForBlock(targetBlock, clientY) {
     const dragBlocks = this.draggingMultiBlocks || (this.draggingBlock ? [this.draggingBlock] : []);
     if (!targetBlock) return null;
     // 从顶部工具条拖入是「新建」，此时没有正在拖动的积木（dragBlocks 为空），
     // 不能直接判空返回，否则拖到已有积木或重复块上永远算不出落点。
     if (dragBlocks.length) {
-      if (dragBlocks.includes(targetBlock)) return null;
-      if (dragBlocks.some(b => b.contains(targetBlock))) return null;
+      // 悬停在被拖动的积木自身上 = 原地不动。这里返回它自己的「原位置」，
+      // 让占位符跟着挪过去；以前直接 return null，占位符会留在上一次算出的位置，
+      // 看起来就是「虚空框莫名跑到另一个积木的上方/下方」。
+      const self = dragBlocks.find(b => b === targetBlock || b.contains(targetBlock));
+      if (self) {
+        const host = self.parentElement;
+        if (!host) return null;
+        const anchor = dragBlocks.includes(targetBlock) ? targetBlock : self;
+        // 拖着的积木自己的位置 = 原地不动。占位框统一停在它下面（底面），
+        // 不再按“上半/下半”翻转，否则占位框会在它上方和下方来回跳。
+        return { container: host, referenceBlock: anchor, before: false };
+      }
     }
 
     // 目标是重复块本身时：指针落在它下面的「重复体内容区」里，应当插进重复体内部，
@@ -738,12 +761,15 @@ class BlockRenderer {
     if (targetBlock.dataset.tagName === 'repeat') {
       const zone = targetBlock.querySelector(':scope > .block-content.repeat-drop-zone');
       const zr = zone?.getBoundingClientRect();
+      // 占位符插在重复块前面时会把整块顶下去，这里换算成「没有占位符时」的位置再判断
+      const zoneShift = this._placeholderShiftFor(targetBlock);
       // 只有指针确实落在重复体内容区的纵向范围内才算「插进重复体」，落在下方/上方仍按块外处理
-      if (zone && zr && clientY >= zr.top && clientY <= zr.bottom) {
+      if (zone && zr && clientY >= zr.top - zoneShift && clientY <= zr.bottom - zoneShift) {
         const children = Array.from(zone.querySelectorAll(':scope > .block'));
         for (const child of children) {
           const r = child.getBoundingClientRect();
-          if (clientY < r.top + r.height / 2) return { container: zone, referenceBlock: child, before: true };
+          const mid = r.top - this._placeholderShiftFor(child) + r.height / 2;
+          if (clientY < mid) return { container: zone, referenceBlock: child, before: true };
         }
         return { container: zone, referenceBlock: children[children.length - 1] || null, before: false };
       }
@@ -761,11 +787,12 @@ class BlockRenderer {
     }
 
     const rect = referenceBlock.getBoundingClientRect();
-    return {
-      container,
-      referenceBlock,
-      before: clientY < rect.top + rect.height / 2
-    };
+    const stableTop = rect.top - this._placeholderShiftFor(referenceBlock);
+    // 参照物是正在拖动的积木：一律按原地不动处理，占位框停在它下面
+    if (dragBlocks.includes(referenceBlock)) {
+      return { container, referenceBlock, before: false };
+    }
+    return { container, referenceBlock, before: clientY < stableTop + rect.height / 2 };
   }
 
   ensureMoveOutButton(block) {
@@ -1250,9 +1277,17 @@ class BlockRenderer {
       let insertBefore = null;
       for (const child of children) {
         const rect = child.getBoundingClientRect();
-        if (e.clientY < rect.top + rect.height / 2) {
+        const mid = rect.top - this._placeholderShiftFor(child) + rect.height / 2;
+        if (e.clientY < mid) {
           insertBefore = child;
           break;
+        }
+      }
+      // 参照物是正在拖动的积木：一律放到它后面（占位框停在它底面）
+      if (insertBefore && dragBlocks.includes(insertBefore)) {
+        insertBefore = insertBefore.nextSibling;
+        while (insertBefore && insertBefore.nodeType === 1 && insertBefore.classList?.contains('sortable-placeholder')) {
+          insertBefore = insertBefore.nextSibling;
         }
       }
       if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
@@ -1914,7 +1949,13 @@ class BlockRenderer {
     const el = document.elementFromPoint(x, y);
     if (!el) return null;
     const moves = this._ptr?.moves || [];
-    if (moves.some(b => b === el || b.contains(el))) return null;
+    // 拖到自己身上 = 原地不动：占位符停在自己下面，别留旧位置
+    const selfHit = moves.find(b => b === el || b.contains(el));
+    if (selfHit) {
+      const host = selfHit.parentElement;
+      if (!host) return null;
+      return { container: host, referenceBlock: selfHit, before: false };
+    }
     const targetBlock = el.closest('.block');
     if (targetBlock) {
       // 只拒绝「拖到自身或自己的子孙里」；拖到自己所在的祖先（如从重复体里往外拖）要允许
@@ -1929,7 +1970,12 @@ class BlockRenderer {
     const children = Array.from(container.querySelectorAll(':scope > .block'));
     for (const child of children) {
       const r = child.getBoundingClientRect();
-      if (y < r.top + r.height / 2) return { container, referenceBlock: child, before: true };
+      const stableTop = r.top - this._placeholderShiftFor(child);
+      if (y < stableTop + r.height / 2) {
+        // 参照物是正在拖动的积木：一律放它后面（占位框停在它底面）
+        if (moves.includes(child)) return { container, referenceBlock: child, before: false };
+        return { container, referenceBlock: child, before: true };
+      }
     }
     return { container, referenceBlock: children[children.length - 1] || null, before: false };
   }

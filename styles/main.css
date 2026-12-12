@@ -1085,12 +1085,18 @@ body.toolbar-left .toolbar {
   background: var(--md-divider);
 }
 
+/* 插入位置提示：真正占住一个积木的高度，插到哪里就把后面的积木推开，
+   视觉上就是「当前积木下面空出一个槽位」。
+   这里关掉 pointer-events，避免它自己挡住 elementFromPoint，导致落点判断漂移；
+   落点计算时会把它撑开的高度扣掉（见 block-renderer 的 _placeholderShiftFor）。 */
 .sortable-placeholder {
   height: 60px;
-  background: rgba(25, 118, 210, 0.1);
+  margin-bottom: 12px;
+  background: rgba(25, 118, 210, 0.10);
   border: 2px dashed var(--md-primary);
   border-radius: 8px;
-  margin-bottom: 12px;
+  box-sizing: border-box;
+  pointer-events: none;
 }
 
 
