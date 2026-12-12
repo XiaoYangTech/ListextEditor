@@ -637,6 +637,12 @@ body.toolbar-left .toolbar {
   z-index: -1;
 }
 
+/* 拖动中「即将被换下去」的那块积木 */
+.block.drop-target {
+  outline: 2px dashed var(--md-primary);
+  outline-offset: 2px;
+}
+
 /* 拖动时垫在被拖积木几何位置后面的那张「占位纸」：
    绝对定位、不参与排版，所以不会把别的积木推下去，也就不会出现多余的凹槽。
    只有真正会落到别处时，才改用会撑开高度的 .sortable-placeholder。 */
