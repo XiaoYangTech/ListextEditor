@@ -684,6 +684,13 @@ class BlockRenderer {
       if (!placement) return;
       e.preventDefault();
       e.stopPropagation();
+      // 落点就是原位（只是把积木拎起来看看）→ 不画占位框
+      if (this._isNoopPlacement(placement)) {
+        this._currentPlacement = null;
+        this.clearPlaceholder();
+        this.handleDragAutoScroll(this.container, e.clientY);
+        return;
+      }
       if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       const insertBefore = placement.before ? placement.referenceBlock : placement.referenceBlock.nextSibling;
       if (insertBefore) placement.container.insertBefore(this.placeholderEl, insertBefore);
@@ -696,6 +703,12 @@ class BlockRenderer {
       if (!placement) return;
       const dragBlocks = this.draggingMultiBlocks || (this.draggingBlock ? [this.draggingBlock] : []);
       if (!dragBlocks.length) return;
+      if (this._isNoopPlacement(placement)) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.stopDragAutoScroll();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       this.stopDragAutoScroll();
@@ -721,6 +734,29 @@ class BlockRenderer {
       this.draggingMultiBlocks = null;
       this.onBlockChange();
     });
+  }
+
+  // 落点等于被拖积木自己所在的位置 = 原地不动。
+  // 这种情况不该显示占位框（用户只是把积木拎起来看看，不该凭空多出一个空槽）。
+  _isNoopPlacement(placement) {
+    if (!placement || !placement.container) return false;
+    const moves = this.draggingMultiBlocks || (this.draggingBlock ? [this.draggingBlock] : []);
+    if (!moves.length) return false;
+    const { container, referenceBlock, before } = placement;
+    const first = moves[0];
+    if (!first || first.parentElement !== container) return false;
+    const skipPlaceholder = (node) => {
+      let n = node;
+      while (n && n.nodeType === 1 && n.classList && n.classList.contains('sortable-placeholder')) n = n.nextElementSibling;
+      return n;
+    };
+    // 参照物就是被拖的积木：插到它前面/后面都等于没动
+    if (referenceBlock && moves.includes(referenceBlock)) return true;
+    // 插在被拖积木紧挨着的前一个积木之后 → 还是原位
+    if (!before && referenceBlock && skipPlaceholder(referenceBlock.nextElementSibling) === first) return true;
+    // 追加到末尾，而被拖积木本来就是最后一个 → 还是原位
+    if (!before && !referenceBlock && skipPlaceholder(first.nextElementSibling) === null) return true;
+    return false;
   }
 
   // 占位符自己会占高度：它插在某个积木前面时，那块积木会被顶下去。
@@ -1289,6 +1325,24 @@ class BlockRenderer {
         while (insertBefore && insertBefore.nodeType === 1 && insertBefore.classList?.contains('sortable-placeholder')) {
           insertBefore = insertBefore.nextSibling;
         }
+      }
+      // 落点就是原位（只是把积木拎起来看看）→ 不画占位框
+      const firstMove = dragBlocks[0];
+      const skipPh = (node) => {
+        let n = node;
+        while (n && n.nodeType === 1 && n.classList && n.classList.contains('sortable-placeholder')) n = n.nextElementSibling;
+        return n;
+      };
+      const isNoop = firstMove && firstMove.parentElement === container && (
+        insertBefore === firstMove ||
+        skipPh(firstMove.nextElementSibling) === insertBefore ||
+        (!insertBefore && skipPh(firstMove.nextElementSibling) === null)
+      );
+      if (isNoop) {
+        this._currentPlacement = null;
+        this.clearPlaceholder();
+        this.handleDragAutoScroll(container, e.clientY);
+        return;
       }
       if (!this.placeholderEl) this.placeholderEl = this.createPlaceholder();
       if (insertBefore) {
@@ -1933,6 +1987,13 @@ class BlockRenderer {
 
   _updatePointerPlacement(x, y) {
     const placement = this._findPointerPlacement(x, y);
+    if (placement && this._isNoopPlacement(placement)) {
+      // 只是拎起来看看，没打算移动 → 不显示占位框
+      this._currentPlacement = null;
+      this.clearPlaceholder();
+      this.handleDragAutoScroll(this.container, y);
+      return;
+    }
     this._currentPlacement = placement;
     if (!placement) { this.clearPlaceholder(); return; }
     const { container, referenceBlock, before } = placement;

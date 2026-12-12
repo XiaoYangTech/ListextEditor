@@ -613,6 +613,13 @@ body.toolbar-left .toolbar {
   cursor: grabbing;
 }
 
+/* 拖动中的积木：轻微变淡，给出「被拎起来」的反馈。
+   真正要移动时才出现的虚线槽位由 .sortable-placeholder 负责。 */
+.block.dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+
 .block-multi-group.dragging {
   opacity: 0.5;
 }
