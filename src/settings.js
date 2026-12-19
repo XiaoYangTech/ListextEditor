@@ -22,6 +22,7 @@ class SettingsManager {
     this.shortcuts = {};
     this.defaultShortcuts = window.SHORTCUT_DEFAULTS || {};
     this.polyphoneRules = [];
+    this._polyEditingFrom = null; // 当前正在编辑的规则（用原「原文」定位）
     this._polyQueue = Promise.resolve(); // 多音字规则写操作串行化：快速连点删除/添加不会互相覆盖
     this.init();
   }
@@ -521,6 +522,7 @@ class SettingsManager {
       console.error('读取多音字替换规则失败:', e);
       this.polyphoneRules = [];
     }
+    this._polyEditingFrom = null; // 重新载入时退出编辑态
     this.renderPolyphoneRules();
   }
 
@@ -536,19 +538,69 @@ class SettingsManager {
       row.className = 'poly-row';
       row.dataset.index = String(index);
 
+      const arrow = document.createElement('span');
+      arrow.className = 'poly-arrow';
+      arrow.textContent = '→';
+
+      // 编辑态：原文 / 朗读为 都变成输入框，可保存或取消（回车保存、Esc 取消）
+      if (this._polyEditingFrom === rule.from) {
+        row.classList.add('poly-row-editing');
+        const fromInput = document.createElement('input');
+        fromInput.type = 'text';
+        fromInput.className = 'poly-input poly-edit-from';
+        fromInput.maxLength = window.PolyphoneRules?.MAX_FROM_LEN || 60;
+        fromInput.value = rule.from;
+        fromInput.placeholder = '原文';
+        fromInput.autocomplete = 'off';
+        fromInput.setAttribute('aria-label', '原文');
+
+        const toInput = document.createElement('input');
+        toInput.type = 'text';
+        toInput.className = 'poly-input poly-edit-to';
+        toInput.maxLength = window.PolyphoneRules?.MAX_TO_LEN || 120;
+        toInput.value = rule.to;
+        toInput.placeholder = '朗读为（留空 = 朗读时跳过）';
+        toInput.autocomplete = 'off';
+        toInput.setAttribute('aria-label', '朗读为');
+
+        const saveBtn = document.createElement('button');
+        saveBtn.className = 'btn btn-primary poly-item-save';
+        saveBtn.textContent = '保存';
+        saveBtn.addEventListener('click', () => this.saveEditPolyphoneRule(rule.from));
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.className = 'btn btn-outline poly-item-cancel';
+        cancelBtn.textContent = '取消';
+        cancelBtn.addEventListener('click', () => this.cancelEditPolyphoneRule());
+
+        [fromInput, toInput].forEach(inp => inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); this.saveEditPolyphoneRule(rule.from); }
+          else if (e.key === 'Escape') { e.preventDefault(); this.cancelEditPolyphoneRule(); }
+        }));
+
+        row.appendChild(fromInput);
+        row.appendChild(arrow);
+        row.appendChild(toInput);
+        row.appendChild(saveBtn);
+        row.appendChild(cancelBtn);
+        list.appendChild(row);
+        return;
+      }
+
       const from = document.createElement('div');
       from.className = 'poly-item-from';
       from.textContent = rule.from;
       from.title = rule.from;
 
-      const arrow = document.createElement('span');
-      arrow.className = 'poly-arrow';
-      arrow.textContent = '→';
-
       const to = document.createElement('div');
       to.className = 'poly-item-to' + (rule.to ? '' : ' empty');
       to.textContent = rule.to || '（朗读时跳过）';
       to.title = rule.to || '';
+
+      const edit = document.createElement('button');
+      edit.className = 'btn btn-outline poly-item-edit';
+      edit.textContent = '编辑';
+      edit.addEventListener('click', () => this.startEditPolyphoneRule(rule.from));
 
       const del = document.createElement('button');
       del.className = 'btn btn-outline poly-item-del';
@@ -558,9 +610,93 @@ class SettingsManager {
       row.appendChild(from);
       row.appendChild(arrow);
       row.appendChild(to);
+      row.appendChild(edit);
       row.appendChild(del);
       list.appendChild(row);
     });
+  }
+
+  startEditPolyphoneRule(from) {
+    if (!(this.polyphoneRules || []).some(r => r.from === from)) return;
+    this._polyEditingFrom = from;
+    this.renderPolyphoneRules();
+    const input = document.querySelector('#polyList .poly-edit-from');
+    if (input) {
+      try { input.scrollIntoView({ block: 'nearest' }); } catch (e) { /* 忽略 */ }
+      input.focus();
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) { /* 忽略 */ }
+    }
+  }
+
+  cancelEditPolyphoneRule() {
+    if (this._polyEditingFrom === null) return;
+    this._polyEditingFrom = null;
+    this.renderPolyphoneRules();
+    this._flashPolyMsg('已取消编辑', true);
+  }
+
+  saveEditPolyphoneRule(originalFrom) {
+    return this._enqueuePoly(() => this._saveEditPolyphoneRuleNow(originalFrom));
+  }
+
+  async _saveEditPolyphoneRuleNow(originalFrom) {
+    const fromEl = document.querySelector('#polyList .poly-edit-from');
+    const toEl = document.querySelector('#polyList .poly-edit-to');
+    if (!fromEl || !toEl) {
+      this._polyEditingFrom = null;
+      this.renderPolyphoneRules();
+      return;
+    }
+    const from = (fromEl.value || '').trim();
+    const to = (toEl.value || '').trim();
+    const P = window.PolyphoneRules;
+    if (!from) {
+      this._flashPolyMsg('原文不能为空', false);
+      fromEl.focus();
+      return;
+    }
+    if (P?.MAX_FROM_LEN && from.length > P.MAX_FROM_LEN) {
+      this._flashPolyMsg(`原文太长了（最多 ${P.MAX_FROM_LEN} 个字）`, false);
+      fromEl.focus();
+      return;
+    }
+    if (P?.MAX_TO_LEN && to.length > P.MAX_TO_LEN) {
+      this._flashPolyMsg(`「朗读为」太长了（最多 ${P.MAX_TO_LEN} 个字）`, false);
+      toEl.focus();
+      return;
+    }
+    const rules = (this.polyphoneRules || []).map(r => ({ from: r.from, to: r.to }));
+    const idx = rules.findIndex(r => r.from === originalFrom);
+    if (idx < 0) {
+      this._polyEditingFrom = null;
+      this.renderPolyphoneRules();
+      this._flashPolyMsg('这条规则已不存在', false);
+      return;
+    }
+    if (rules[idx].from === from && rules[idx].to === to) {
+      this._polyEditingFrom = null;
+      this.renderPolyphoneRules();
+      this._flashPolyMsg('未做修改');
+      return;
+    }
+    // 改后的「原文」不能和别的规则重复（否则两条规则互相打架）
+    if (rules.some((r, i) => i !== idx && r.from === from)) {
+      this._flashPolyMsg(`已存在原文为「${from}」的规则，请直接编辑那一条`, false);
+      fromEl.focus();
+      return;
+    }
+    rules[idx] = { from, to };
+    const next = P?.normalizeRules ? P.normalizeRules(rules) : rules;
+    const ok = await this.savePolyphoneRules(next);
+    if (!ok) {
+      this._flashPolyMsg('保存失败，请重试', false);
+      return;
+    }
+    this.polyphoneRules = next;
+    this._polyEditingFrom = null;
+    this.renderPolyphoneRules();
+    console.log('[动作] 多音字替换规则已编辑:', JSON.stringify({ oldFrom: originalFrom, from, to }));
+    this._flashPolyMsg(`已保存修改：「${from}」→「${to || '朗读时跳过'}」`);
   }
 
   _flashPolyMsg(text, ok = true) {
