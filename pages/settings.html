@@ -99,6 +99,20 @@
     /* 页面切换 */
     .settings-page { display: none; }
     .settings-page.active { display: block; }
+
+    /* 多音字替换 */
+    .poly-row { display: flex; align-items: center; gap: 10px; }
+    .poly-input { flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--md-divider); border-radius: 6px; font-size: 14px; }
+    .poly-input:focus { outline: none; border-color: var(--md-primary); }
+    .poly-arrow { color: var(--md-on-surface-variant); flex-shrink: 0; }
+    .poly-list { margin-top: 4px; }
+    .poly-list .poly-row { padding: 8px 12px; border: 1px solid var(--md-divider); border-radius: 6px; margin-bottom: 8px; }
+    .poly-item-from { flex: 1; min-width: 0; word-break: break-all; font-size: 14px; }
+    .poly-item-to { flex: 1; min-width: 0; word-break: break-all; font-size: 14px; color: var(--md-primary); }
+    .poly-item-to.empty { color: var(--md-on-surface-variant); font-style: italic; }
+    .poly-item-del { flex-shrink: 0; }
+    #polyMsg.ok { color: var(--md-success); }
+    #polyMsg.err { color: var(--md-error); }
   </style>
 </head>
 <body>
@@ -114,6 +128,9 @@
       </div>
       <div class="nav-item" data-page="presets">
         <span>预设</span>
+      </div>
+      <div class="nav-item" data-page="polyphone">
+        <span>多音字替换</span>
       </div>
       <div class="nav-item" data-page="export">
         <span>导出</span>
@@ -292,6 +309,27 @@
         </div>
       </div>
 
+      <!-- 多音字替换设置页 -->
+      <div id="polyphone-page" class="settings-page">
+        <div class="card">
+          <div class="card-title">多音字替换</div>
+          <div class="hint" style="line-height:1.9;margin-bottom:14px;">
+            朗读和导出音频前，程序会把要朗读的内容里出现的「原文」自动替换成「朗读为」的文本，再送给语音引擎合成，用来纠正多音字的读音。<br>
+            例如：原文「重庆」→ 朗读为「崇庆」。只影响朗读与导出合成，<b>不会改动编辑器里的原文，也不影响导出的 LRC 字幕和字数统计</b>。<br>
+            多条规则同时命中时，较长的词优先；「朗读为」留空表示朗读时直接跳过这个词。修改后立即生效，无需重启。
+          </div>
+          <div class="poly-row">
+            <input id="polyFrom" class="poly-input" type="text" maxlength="60" placeholder="原文，例如：重庆" autocomplete="off">
+            <span class="poly-arrow">→</span>
+            <input id="polyTo" class="poly-input" type="text" maxlength="120" placeholder="朗读为，例如：崇庆" autocomplete="off">
+            <button id="btnPolyAdd" class="btn btn-primary">添加规则</button>
+          </div>
+          <div id="polyMsg" class="hint" style="min-height:20px;margin-top:4px;"></div>
+          <div id="polyList" class="poly-list"></div>
+          <div id="polyEmpty" class="hint" style="padding:14px 0;">还没有替换规则。在上面填好「原文」和「朗读为」，点「添加规则」即可。</div>
+        </div>
+      </div>
+
       <!-- 导出设置页 -->
       <div id="export-page" class="settings-page">
         <div class="card">
@@ -438,6 +476,7 @@
 
   <script src="../src/log-forward.js"></script>
   <script src="../src/shortcut-defaults.js"></script>
+  <script src="../src/polyphone-rules.js"></script>
   <script src="../src/settings.js"></script>
 </body>
 </html>

@@ -24,6 +24,18 @@ const WATERMARK_LRC_TEXT =
   '内置微软拟真自然语音引擎，语音自然无机械感，支持多种语言和音色，满足新高考需求。';
 
 class ExportHandler {
+  // 多音字替换：导出合成前把送去 TTS 的文本换成规则里的「朗读为」；
+  // 写字幕/日志仍用原文，保证字幕与工程内容一致
+  async _speechText(text) {
+    try {
+      const P = window.PolyphoneRules;
+      if (P?.applyToSpeech) return await P.applyToSpeech(text || '');
+    } catch (e) {
+      console.warn('[多音字替换] 应用失败，按原文合成:', e);
+    }
+    return text || '';
+  }
+
   constructor(api, statusCallback) {
     this.api = api || window.electronAPI;
     this.statusCallback = statusCallback;
@@ -353,6 +365,7 @@ class ExportHandler {
           const preview = (task.text || '').slice(0, 10);
           const voiceHint = isLocal ? `（本地音色 ${voice || '系统默认'}）` : (isOsz ? `（开放神州 ${voice || '未设置'}）` : '');
           this._logProgress(`[${i + 1}/${totalTasks}] 合成中${voiceHint}："${preview}…"`);
+          const spokenText = await this._speechText(task.text || '');
           let res = null;
           let retryTask = false;
           const maxAttempts = 3;
@@ -362,10 +375,10 @@ class ExportHandler {
               this._updateProgress(taskPct, `正在处理任务 ${i + 1}/${totalTasks}（第 ${attempt}/${maxAttempts} 次重试）...`);
             }
             res = isLocal
-              ? await api.synthesizeLocalTTS(task.text || '', voice, task.rate || 1.0)
+              ? await api.synthesizeLocalTTS(spokenText, voice, task.rate || 1.0)
               : (isOsz
-                ? await api.openshenzhouSynthesize(task.text || '', voice, task.rate || 1.0)
-                : await api.synthesizeTTS(task.text || '', voice, rate));
+                ? await api.openshenzhouSynthesize(spokenText, voice, task.rate || 1.0)
+                : await api.synthesizeTTS(spokenText, voice, rate));
             if (this._cancelRequested) { await this._abortExport(api); return; }
             if (res?.success && res.path) break;
             const reason = res?.error || '未知原因';

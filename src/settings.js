@@ -21,6 +21,8 @@ class SettingsManager {
     this.currentPage = 'shortcuts';
     this.shortcuts = {};
     this.defaultShortcuts = window.SHORTCUT_DEFAULTS || {};
+    this.polyphoneRules = [];
+    this._polyQueue = Promise.resolve(); // 多音字规则写操作串行化：快速连点删除/添加不会互相覆盖
     this.init();
   }
 
@@ -58,6 +60,7 @@ class SettingsManager {
       shortcuts: '快捷键',
       layout: '布局',
       presets: '预设',
+      polyphone: '多音字替换',
       export: '导出',
       voices: '语音模型',
       proxy: '网络代理',
@@ -66,6 +69,7 @@ class SettingsManager {
     document.getElementById('page-title').textContent = titles[page] || '';
     if (page === 'cache') this.loadCacheStats();
     if (page === 'presets') this.loadPresets();
+    if (page === 'polyphone') this.loadPolyphoneRules();
     if (page === 'voices') this.loadVoices();
     if (page === 'export') this.loadExportSettings();
   }
@@ -476,6 +480,14 @@ class SettingsManager {
     document.getElementById('btnVoiceModelDownload')?.addEventListener('click', () => this.openVoiceLink('download'));
     document.getElementById('btnVoiceSurvey')?.addEventListener('click', () => this.openVoiceLink('survey'));
 
+    // 多音字替换：添加 / 输入框回车
+    document.getElementById('btnPolyAdd')?.addEventListener('click', () => this.addPolyphoneRule());
+    ['polyFrom', 'polyTo'].forEach(id => {
+      document.getElementById(id)?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); this.addPolyphoneRule(); }
+      });
+    });
+
     document.getElementById('proxyMode')?.addEventListener('change', () => this.toggleProxyUrl());
 
     document.querySelectorAll('input[name="toolbarAlign"]').forEach(r => {
@@ -494,6 +506,158 @@ class SettingsManager {
     const mode = document.getElementById('proxyMode')?.value;
     const group = document.getElementById('proxyUrlGroup');
     if (group) group.style.display = mode === 'manual' ? '' : 'none';
+  }
+
+  // ===== 多音字替换：用户自定义「原文 → 朗读为」规则，添加/删除即时保存 =====
+  async loadPolyphoneRules() {
+    const api = window.electronAPI;
+    if (!api?.getSettings) return;
+    try {
+      const settings = await api.getSettings();
+      const normalize = window.PolyphoneRules?.normalizeRules;
+      const raw = settings?.polyphoneRules;
+      this.polyphoneRules = normalize ? normalize(raw) : (Array.isArray(raw) ? raw : []);
+    } catch (e) {
+      console.error('读取多音字替换规则失败:', e);
+      this.polyphoneRules = [];
+    }
+    this.renderPolyphoneRules();
+  }
+
+  renderPolyphoneRules() {
+    const list = document.getElementById('polyList');
+    const empty = document.getElementById('polyEmpty');
+    if (!list) return;
+    list.innerHTML = '';
+    const rules = Array.isArray(this.polyphoneRules) ? this.polyphoneRules : [];
+    if (empty) empty.style.display = rules.length ? 'none' : '';
+    rules.forEach((rule, index) => {
+      const row = document.createElement('div');
+      row.className = 'poly-row';
+      row.dataset.index = String(index);
+
+      const from = document.createElement('div');
+      from.className = 'poly-item-from';
+      from.textContent = rule.from;
+      from.title = rule.from;
+
+      const arrow = document.createElement('span');
+      arrow.className = 'poly-arrow';
+      arrow.textContent = '→';
+
+      const to = document.createElement('div');
+      to.className = 'poly-item-to' + (rule.to ? '' : ' empty');
+      to.textContent = rule.to || '（朗读时跳过）';
+      to.title = rule.to || '';
+
+      const del = document.createElement('button');
+      del.className = 'btn btn-outline poly-item-del';
+      del.textContent = '删除';
+      del.addEventListener('click', () => this.deletePolyphoneRule(rule.from));
+
+      row.appendChild(from);
+      row.appendChild(arrow);
+      row.appendChild(to);
+      row.appendChild(del);
+      list.appendChild(row);
+    });
+  }
+
+  _flashPolyMsg(text, ok = true) {
+    const el = document.getElementById('polyMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('ok', !!ok);
+    el.classList.toggle('err', !ok);
+    clearTimeout(this._polyMsgTimer);
+    this._polyMsgTimer = setTimeout(() => { el.textContent = ''; }, 3500);
+  }
+
+  async savePolyphoneRules(rules) {
+    const api = window.electronAPI;
+    if (!api?.getSettings || !api?.saveSettings) return false;
+    const current = (await api.getSettings().catch(() => null)) || {};
+    const res = await api.saveSettings({ ...current, polyphoneRules: rules });
+    return !!res?.success;
+  }
+
+  // 多音字规则的所有写操作排队执行，避免快速连点时的读-改-写竞态
+  _enqueuePoly(task) {
+    this._polyQueue = this._polyQueue.then(task, task);
+    return this._polyQueue;
+  }
+
+  addPolyphoneRule() {
+    return this._enqueuePoly(() => this._addPolyphoneRuleNow());
+  }
+
+  async _addPolyphoneRuleNow() {
+    const fromEl = document.getElementById('polyFrom');
+    const toEl = document.getElementById('polyTo');
+    const from = (fromEl?.value || '').trim();
+    const to = (toEl?.value || '').trim();
+    const P = window.PolyphoneRules;
+    if (!from) {
+      this._flashPolyMsg('请先填写要替换的原文', false);
+      fromEl?.focus();
+      return;
+    }
+    if (P?.MAX_FROM_LEN && from.length > P.MAX_FROM_LEN) {
+      this._flashPolyMsg(`原文太长了（最多 ${P.MAX_FROM_LEN} 个字）`, false);
+      return;
+    }
+    if (P?.MAX_TO_LEN && to.length > P.MAX_TO_LEN) {
+      this._flashPolyMsg(`「朗读为」太长了（最多 ${P.MAX_TO_LEN} 个字）`, false);
+      return;
+    }
+    const rules = (this.polyphoneRules || []).map(r => ({ from: r.from, to: r.to }));
+    const idx = rules.findIndex(r => r.from === from);
+    if (idx >= 0) {
+      if (rules[idx].to === to) {
+        this._flashPolyMsg('已经有相同的规则了', false);
+        return;
+      }
+      rules[idx] = { from, to };
+    } else {
+      if (P?.MAX_RULES && rules.length >= P.MAX_RULES) {
+        this._flashPolyMsg(`规则数量已达上限（最多 ${P.MAX_RULES} 条）`, false);
+        return;
+      }
+      rules.push({ from, to });
+    }
+    const next = P?.normalizeRules ? P.normalizeRules(rules) : rules;
+    const ok = await this.savePolyphoneRules(next);
+    if (!ok) {
+      this._flashPolyMsg('保存失败，请重试', false);
+      return;
+    }
+    this.polyphoneRules = next;
+    this.renderPolyphoneRules();
+    if (fromEl) fromEl.value = '';
+    if (toEl) toEl.value = '';
+    fromEl?.focus();
+    console.log('[动作] 多音字替换规则已更新:', JSON.stringify({ from, to }));
+    this._flashPolyMsg(idx >= 0 ? `已更新规则：「${from}」` : `已添加规则：「${from}」→「${to || '朗读时跳过'}」`);
+  }
+
+  deletePolyphoneRule(from) {
+    return this._enqueuePoly(() => this._deletePolyphoneRuleNow(from));
+  }
+
+  async _deletePolyphoneRuleNow(from) {
+    const rules = (this.polyphoneRules || []).map(r => ({ from: r.from, to: r.to }));
+    const index = rules.findIndex(r => r.from === from);
+    if (index < 0) return;
+    const removed = rules.splice(index, 1)[0];
+    const ok = await this.savePolyphoneRules(rules);
+    if (!ok) {
+      this._flashPolyMsg('删除失败，请重试', false);
+      return;
+    }
+    this.polyphoneRules = rules;
+    this.renderPolyphoneRules();
+    console.log('[动作] 多音字替换规则已删除:', removed?.from || '');
+    this._flashPolyMsg(`已删除规则：「${removed?.from || ''}」`);
   }
 
   // ===== 导出设置：水印开关（从导出对话框移到这里）=====

@@ -611,6 +611,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
+  // 设置保存后主进程广播最新设置（例如多音字替换规则变更后，主窗口即时生效）
+  onSettingsChanged: (callback) => {
+    const handler = (_event, settings) => { try { callback(settings); } catch (e) { /* 忽略渲染层回调异常 */ } };
+    ipcRenderer.on('settings-changed', handler);
+    return () => ipcRenderer.removeListener('settings-changed', handler);
+  },
   getLaunchState: () => ipcRenderer.invoke('get-launch-state'),
   setDonationDismissed: () => ipcRenderer.invoke('set-donation-dismissed'),
   getCacheStats: () => ipcRenderer.invoke('get-cache-stats'),

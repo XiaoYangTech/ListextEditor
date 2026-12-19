@@ -226,12 +226,24 @@ class PlayQueue {
     else if (task.type === 'effect') await this.playEffect(task);
   }
 
+  // 多音字替换：只把送去合成的文本换成规则里的「朗读为」，任务原文（字幕/高亮/字数）保持不变
+  async _speechText(text) {
+    try {
+      const P = window.PolyphoneRules;
+      if (P?.applyToSpeech) return await P.applyToSpeech(text || '');
+    } catch (e) {
+      console.warn('[多音字替换] 应用失败，按原文朗读:', e);
+    }
+    return text || '';
+  }
+
   async playTTS(task, gen) {
     // 开放神州（公测）：本地 ONNX 推理合成，不联网
     if (task.ttsType === 'openshenzhou' && window.electronAPI?.openshenzhouSynthesize) {
       const voiceId = this.resolveVoice(task);
       try {
-        const res = await window.electronAPI.openshenzhouSynthesize(task.text || '', voiceId, task.rate || 1.0);
+        const spokenText = await this._speechText(task.text || '');
+        const res = await window.electronAPI.openshenzhouSynthesize(spokenText, voiceId, task.rate || 1.0);
         if (gen !== this._playGen || !this.isPlaying) return;
         if (res?.success && res.path) {
           await this._playAudioFile(res.path, gen);
@@ -251,7 +263,8 @@ class PlayQueue {
       const ratePercent = this.convertRateToEdge(task.rate || 1.0);
       const voiceName = this.resolveVoice(task);
       try {
-        const res = await window.electronAPI.synthesizeTTS(task.text, voiceName, ratePercent);
+        const spokenText = await this._speechText(task.text || '');
+        const res = await window.electronAPI.synthesizeTTS(spokenText, voiceName, ratePercent);
         if (gen !== this._playGen || !this.isPlaying) return; // 停止/新播放后丢弃迟到结果，不再开播
         if (res?.success && res.path) {
           await this._playAudioFile(res.path, gen);
@@ -313,12 +326,13 @@ class PlayQueue {
     }
 
     const voiceName = this.resolveVoice(task);
+    const spokenText = await this._speechText(task.text || '');
 
     // 首选本机合成桥（PowerShell/System.Speech）：Chromium 看不到 Windows 自然音色，
     // 只有桥能覆盖全部本地音色（自然音色 + 经典 SAPI5 + OneCore）
     if (window.electronAPI?.synthesizeLocalTTS) {
       const res = await window.electronAPI
-        .synthesizeLocalTTS(task.text || '', voiceName, task.rate || 1.0)
+        .synthesizeLocalTTS(spokenText, voiceName, task.rate || 1.0)
         .catch((e) => ({ success: false, error: e?.message || String(e) }));
       if (gen !== this._playGen || !this.isPlaying) return;
       if (res?.success && res.path) {
@@ -338,7 +352,7 @@ class PlayQueue {
         reject(new Error('系统TTS不可用'));
         return;
       }
-      const utterance = new SpeechSynthesisUtterance(task.text);
+      const utterance = new SpeechSynthesisUtterance(spokenText);
       const voices = speechSynthesis.getVoices();
       let targetVoice = null;
       if (voiceName) targetVoice = this.findSpeakableVoice(voices, voiceName);

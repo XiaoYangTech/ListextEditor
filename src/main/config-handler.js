@@ -18,10 +18,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, session } = require('electron');
+const { app, session, BrowserWindow } = require('electron');
 const { ensureDir } = require('./utils');
 const { getLogDir } = require('./logger');
 const SHORTCUT_DEFAULTS = require('../shortcut-defaults');
+const { normalizeRules: normalizePolyphoneRules } = require('../polyphone-rules');
 
 // 注意：settingsPath 必须运行时求值——main.js 在 require 本模块之后才
 // setPath('userData')，模块顶层取值会拿到切换前的旧目录（产品名目录）
@@ -72,6 +73,9 @@ function getDefaultSettings() {
     // 导出水印开关（设置 → 导出 统一维护；默认开启）
     watermarkEnabled: true,
 
+    // 多音字替换规则（设置 → 多音字替换）：[{ from, to }]，朗读/导出合成前把原文里的 from 念成 to
+    polyphoneRules: [],
+
     // 匿名设备标识（人数统计用）：仅本机随机串，不含任何账号信息
     anonDeviceKey: ''
   };
@@ -86,7 +90,9 @@ function loadSettings() {
     const settingsPath = getSettingsPath();
     if (fs.existsSync(settingsPath)) {
       const data = fs.readFileSync(settingsPath, 'utf-8');
-      return { ...getDefaultSettings(), ...JSON.parse(data || '{}') };
+      const merged = { ...getDefaultSettings(), ...JSON.parse(data || '{}') };
+      merged.polyphoneRules = normalizePolyphoneRules(merged.polyphoneRules);
+      return merged;
     }
   } catch (error) {
     console.error('读取设置失败:', error);
@@ -158,8 +164,15 @@ function registerConfigHandlers(ipcMain) {
   ipcMain.handle('save-settings', async (event, settings) => {
     const merged = { ...getDefaultSettings(), ...(settings || {}) };
     merged.blockPresets = normalizeBlockPresets(merged.blockPresets);
+    merged.polyphoneRules = normalizePolyphoneRules(merged.polyphoneRules);
     const success = saveSettings(merged);
-    if (success) await applyProxySettings(merged);
+    if (success) {
+      await applyProxySettings(merged);
+      // 通知所有窗口（主窗口 / 设置窗口 / 查找窗口）：多音字规则等设置已变更
+      for (const win of BrowserWindow.getAllWindows()) {
+        try { if (!win.isDestroyed()) win.webContents.send('settings-changed', merged); } catch { /* 忽略单个窗口 */ }
+      }
+    }
     return { success };
   });
 

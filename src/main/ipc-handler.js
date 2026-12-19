@@ -406,11 +406,22 @@ async function probeDuration(file) {
 }
 
 // 导出音频的 ID3 标签（水印分支 / 无水印分支 / 音质劣化分支共用）
-// 纯净版不写作者相关标签，避免导出文件带出作者信息
+// 纯净版不写作者相关标签，避免导出文件带出作者信息。
+// 程序标识（隐藏水印）：除标题/歌手/专辑外，还把出处写进更多 ID3 字段
+// （encoded_by=TENC 编码者、composer=TCOM 作曲、publisher=TPUB 发行、genre=TCON、
+//  copyright=TCOP 版权、comment/description=TXXX 注释），文件被转发后仍能追溯到来源。
 const MP3_METADATA_ARGS = cleanEdition ? [] : [
   '-metadata', 'title=本音频使用亿方听力大师免费制作',
   '-metadata', 'artist=官网lstx.yfyw.top',
-  '-metadata', 'album=亿方听力大师'
+  '-metadata', 'album=亿方听力大师',
+  '-metadata', 'album_artist=亿方听力大师',
+  '-metadata', 'composer=亿方听力大师',
+  '-metadata', 'publisher=亿方听力大师',
+  '-metadata', 'genre=亿方听力大师',
+  '-metadata', 'copyright=亿方听力大师 · 官网lstx.yfyw.top',
+  '-metadata', 'encoded_by=亿方听力大师 (ListextEditor)',
+  '-metadata', 'comment=本音频由亿方听力大师（ListextEditor）免费制作 · 官网lstx.yfyw.top',
+  '-metadata', 'description=亿方听力大师 ListextEditor 免费制作'
 ];
 
 // 音质损伤（炸麦效果）：先用增益把信号怼进硬削波、叠加位深压缩，再把整体响度拉满，
